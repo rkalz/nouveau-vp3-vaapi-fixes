@@ -1,4 +1,4 @@
-From ccc6b872397519bca36994182cd8604945b93112 Mon Sep 17 00:00:00 2001
+From 8e74cfef2c053425564a9911dd7758b33a75f722 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:10:01 -0600
 Subject: [PATCH 9/9] gbm/dri: allow DRM_FORMAT_NV12 in format and modifier

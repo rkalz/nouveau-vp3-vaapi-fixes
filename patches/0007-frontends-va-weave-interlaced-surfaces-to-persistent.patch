@@ -1,4 +1,4 @@
-From 3eff4e675f87f364fecc77dd9b616e4b1ddf963e Mon Sep 17 00:00:00 2001
+From 0573f45b6cb10edf3c51c330814ef2b6044811ba Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:10:01 -0600
 Subject: [PATCH 7/9] frontends/va: weave interlaced surfaces to persistent

@@ -1,4 +1,4 @@
-From fca51d241d84260d2a084cfd03f6908c0a05715d Mon Sep 17 00:00:00 2001
+From 119c0e07f12bb92fd70e839efdd929f70bb4bb4a Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:10:01 -0600
 Subject: [PATCH 1/9] nouveau: populate whandle->size in

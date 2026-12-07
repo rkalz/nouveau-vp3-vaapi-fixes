@@ -37,6 +37,53 @@ index a31a9d3..e8982ed 100644
              dri2_get_shifts_and_sizes(config, shifts, sizes);
  
              if (memcmp(shifts, rgb_shifts, sizeof(rgb_shifts)) != 0 ||
+diff --git a/src/gallium/auxiliary/driver_trace/tr_screen.c b/src/gallium/auxiliary/driver_trace/tr_screen.c
+index 7f41c0d..b3c9c64 100644
+--- a/src/gallium/auxiliary/driver_trace/tr_screen.c
++++ b/src/gallium/auxiliary/driver_trace/tr_screen.c
+@@ -208,6 +208,34 @@ trace_screen_is_video_format_supported(struct pipe_screen *_screen,
+    return result;
+ }
+ 
++static bool
++trace_screen_is_video_size_supported(struct pipe_screen *_screen,
++                                     enum pipe_video_profile profile,
++                                     enum pipe_video_entrypoint entrypoint,
++                                     unsigned width, unsigned height)
++{
++   struct trace_screen *tr_scr = trace_screen(_screen);
++   struct pipe_screen *screen = tr_scr->screen;
++   bool result;
++
++   trace_dump_call_begin("pipe_screen", "is_video_size_supported");
++
++   trace_dump_arg(ptr, screen);
++   trace_dump_arg_enum(pipe_video_profile, profile);
++   trace_dump_arg_enum(pipe_video_entrypoint, entrypoint);
++   trace_dump_arg(uint, width);
++   trace_dump_arg(uint, height);
++
++   result = screen->is_video_size_supported(screen, profile, entrypoint,
++                                            width, height);
++
++   trace_dump_ret(bool, result);
++
++   trace_dump_call_end();
++
++   return result;
++}
++
+ static void
+ trace_screen_driver_thread_add_job(struct pipe_screen *_screen,
+                                    void *data, struct util_queue_fence *fence,
+@@ -1479,6 +1507,7 @@ trace_screen_create(struct pipe_screen *screen)
+    SCR_INIT(get_video_param);
+    tr_scr->base.is_format_supported = trace_screen_is_format_supported;
+    SCR_INIT(is_video_format_supported);
++   SCR_INIT(is_video_size_supported);
+    assert(screen->context_create);
+    tr_scr->base.context_create = trace_screen_context_create;
+    tr_scr->base.resource_create = trace_screen_resource_create;
 diff --git a/src/gallium/drivers/nouveau/nouveau_screen.c b/src/gallium/drivers/nouveau/nouveau_screen.c
 index b144b89..f483f25 100644
 --- a/src/gallium/drivers/nouveau/nouveau_screen.c
@@ -50,7 +97,7 @@ index b144b89..f483f25 100644
     if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
        return nouveau_bo_name_get(bo, &whandle->handle) == 0;
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-index 5130ed6..cbe4843 100644
+index 5130ed6..8ce3a7a 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 @@ -99,7 +99,7 @@ nouveau_vp3_video_buffer_create(struct pipe_context *pipe,
@@ -140,8 +187,37 @@ index 5130ed6..cbe4843 100644
     case PIPE_VIDEO_CAP_MAX_MACROBLOCKS:
        switch (codec) {
        case PIPE_VIDEO_FORMAT_MPEG12:
+@@ -522,3 +539,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+ 
+    return vl_video_buffer_is_format_supported(screen, format, profile, entrypoint);
+ }
++
++bool
++nouveau_vp3_screen_video_size_supported(struct pipe_screen *pscreen,
++                                        enum pipe_video_profile profile,
++                                        enum pipe_video_entrypoint entrypoint,
++                                        unsigned width, unsigned height)
++{
++   const int chipset = nouveau_screen(pscreen)->device->chipset;
++   const bool vp3 = chipset < 0xa3 || chipset == 0xaa || chipset == 0xac;
++
++   if (vp3 &&
++       entrypoint == PIPE_VIDEO_ENTRYPOINT_BITSTREAM &&
++       u_reduce_video_profile(profile) == PIPE_VIDEO_FORMAT_MPEG4_AVC) {
++      unsigned mb_w = mb(width);
++      /* NVIDIA Linux Driver README, Appendix G ("VDPAU Features Note 1"):
++       * Feature Set B (VP3) cannot decode H.264 streams with widths of
++       * 49, 54, 59, 64, 113, 118, 123, or 128 macroblocks.
++       */
++      if (mb_w == 49 || mb_w == 54 || mb_w == 59 || mb_w == 64 ||
++          mb_w == 113 || mb_w == 118 || mb_w == 123 || mb_w == 128)
++         return false;
++   }
++
++   return true;
++}
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.h b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
-index e490807..aaaa2b3 100644
+index e490807..07ce833 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.h
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
 @@ -20,6 +20,11 @@
@@ -156,10 +232,16 @@ index e490807..aaaa2b3 100644
  #include "nouveau_winsys.h"
  
  #include "pipe/p_defines.h"
-@@ -239,3 +244,22 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+@@ -239,3 +244,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
                                     enum pipe_format format,
                                     enum pipe_video_profile profile,
                                     enum pipe_video_entrypoint entrypoint);
++
++bool
++nouveau_vp3_screen_video_size_supported(struct pipe_screen *pscreen,
++                                        enum pipe_video_profile profile,
++                                        enum pipe_video_entrypoint entrypoint,
++                                        unsigned width, unsigned height);
 +
 +static inline void
 +nouveau_vp3_object_del(int fd, struct nouveau_object **pobj)
@@ -179,29 +261,35 @@ index e490807..aaaa2b3 100644
 +   }
 +   nouveau_object_del(pobj);
 +}
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_screen.c b/src/gallium/drivers/nouveau/nv50/nv50_screen.c
+index a8099d8..276c128 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_screen.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_screen.c
+@@ -757,6 +757,7 @@ nv50_screen_create(struct nouveau_device *dev)
+       /* VP3/4 */
+       screen->base.base.get_video_param = nouveau_vp3_screen_get_video_param;
+       screen->base.base.is_video_format_supported = nouveau_vp3_screen_video_supported;
++      screen->base.base.is_video_size_supported = nouveau_vp3_screen_video_size_supported;
+    }
+ 
+    ret = nouveau_bo_new(dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP, 0, 4096,
 diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-index 2201436..eb8b3bd 100644
+index 2201436..0aa92a4 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
 +++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-@@ -101,6 +101,17 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -101,6 +101,11 @@ nv98_create_decoder(struct pipe_context *context,
        return NULL;
     }
  
-+   {
-+      const unsigned chipset = screen->device->chipset;
-+      const bool vp3 = chipset < 0xa3 || chipset == 0xaa || chipset == 0xac;
-+      if (vp3 && u_reduce_video_profile(templ->profile) == PIPE_VIDEO_FORMAT_MPEG4_AVC) {
-+         unsigned mb_w = mb(templ->width);
-+         if (mb_w == 49 || mb_w == 54 || mb_w == 59 || mb_w == 64 ||
-+             mb_w == 113 || mb_w == 118 || mb_w == 123)
-+            return NULL;
-+      }
-+   }
++   if (!nouveau_vp3_screen_video_size_supported(&screen->base, templ->profile,
++                                                templ->entrypoint,
++                                                templ->width, templ->height))
++      return NULL;
 +
     dec = CALLOC_STRUCT(nouveau_vp3_decoder);
     if (!dec)
        return NULL;
-@@ -181,10 +192,10 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -181,10 +186,10 @@ nv98_create_decoder(struct pipe_context *context,
     dec->base.decode_bitstream = nv98_decoder_decode_bitstream;
  
     for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH && !ret; ++i)
@@ -214,7 +302,7 @@ index 2201436..eb8b3bd 100644
                             0x100, 4 << 20, NULL, &dec->inter_bo[0]);
     if (!ret)
        nouveau_bo_ref(dec->inter_bo[0], &dec->inter_bo[1]);
-@@ -215,7 +226,7 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -215,7 +220,7 @@ nv98_create_decoder(struct pipe_context *context,
        goto fail;
     }
  
@@ -223,7 +311,7 @@ index 2201436..eb8b3bd 100644
                             0x4000, NULL, &dec->fw_bo);
     if (ret)
        goto fail;
-@@ -225,14 +236,14 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -225,14 +230,14 @@ nv98_create_decoder(struct pipe_context *context,
        goto fw_fail;
  
     if (codec != 3) {
@@ -323,22 +411,19 @@ index 33f6f75..7ffafb1 100644
     int num_refs = ARRAY_SIZE(bo_refs) - !dec->fw_bo;
  
 diff --git a/src/gallium/frontends/va/context.c b/src/gallium/frontends/va/context.c
-index a0f46fa..6a7d7f1 100644
+index a0f46fa..050bc1e 100644
 --- a/src/gallium/frontends/va/context.c
 +++ b/src/gallium/frontends/va/context.c
-@@ -299,6 +299,15 @@ vlVaCreateContext(VADriverContextP ctx, VAConfigID config_id, int picture_width,
+@@ -299,6 +299,12 @@ vlVaCreateContext(VADriverContextP ctx, VAConfigID config_id, int picture_width,
        if (picture_width < min_supported_width || picture_height < min_supported_height ||
            picture_width > max_supported_width || picture_height > max_supported_height)
           return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
 +
-+      if (is_decode &&
-+          u_reduce_video_profile(config->profile) == PIPE_VIDEO_FORMAT_MPEG4_AVC &&
-+          max_supported_width == 2032) {
-+         unsigned mb_w = (picture_width + 15) >> 4;
-+         if (mb_w == 49 || mb_w == 54 || mb_w == 59 || mb_w == 64 ||
-+             mb_w == 113 || mb_w == 118 || mb_w == 123)
-+            return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
-+      }
++      if (drv->vscreen->pscreen->is_video_size_supported &&
++          !drv->vscreen->pscreen->is_video_size_supported(drv->vscreen->pscreen,
++                         config->profile, config->entrypoint,
++                         picture_width, picture_height))
++         return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
     }
  
     context = CALLOC(1, sizeof(vlVaContext));
@@ -517,6 +602,28 @@ index 00d3071..722347f 100644
  #undef _U_STUB__
  
  #if !VIDEO_CODEC_MPEG12DEC
+diff --git a/src/gallium/include/pipe/p_screen.h b/src/gallium/include/pipe/p_screen.h
+index f17ea21..37c462f 100644
+--- a/src/gallium/include/pipe/p_screen.h
++++ b/src/gallium/include/pipe/p_screen.h
+@@ -232,6 +232,17 @@ struct pipe_screen {
+                                      enum pipe_video_profile profile,
+                                      enum pipe_video_entrypoint entrypoint);
+ 
++   /**
++    * Optional check for whether a specific video frame size is supported for
++    * the given codec/profile/entrypoint beyond the min/max bounds.
++    * If NULL, all sizes within PIPE_VIDEO_CAP_{MIN,MAX}_{WIDTH,HEIGHT} are
++    * assumed supported.
++    */
++   bool (*is_video_size_supported)(struct pipe_screen *,
++                                   enum pipe_video_profile profile,
++                                   enum pipe_video_entrypoint entrypoint,
++                                   unsigned width, unsigned height);
++
+    /**
+     * Check if we can actually create the given resource (test the dimension,
+     * overall size, etc).  Used to implement proxy textures.
 diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
 index 6640f16..7b2b6fc 100644
 --- a/src/gbm/backends/dri/gbm_dri.c

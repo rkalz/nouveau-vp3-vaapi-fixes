@@ -1,0 +1,113 @@
+From e122a118fe960059875ead70410df3fbcb44ddf5 Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:30:54 -0600
+Subject: [PATCH 6/9] nouveau/vp3: reject VP3 Feature Set B H.264 erratum
+ widths
+
+NVIDIA VP3 (Feature Set B) silicon exhibits a hardware H.264 decode
+erratum documented in NVIDIA's Linux driver README (Appendix G, "VDPAU
+Features Note 1"): Feature Set B hardware cannot decode H.264 streams
+with widths of 49, 54, 59, 64, 113, 118, 123, or 128 macroblocks
+(769-784, 849-864, 929-944, 1009-1024, 1793-1808, 1873-1888, 1953-1968,
+and 2033-2048 pixels). Upstream nouveau_vp3_video.c already caps
+PIPE_VIDEO_CAP_MAX_WIDTH at 2032 pixels (127 macroblocks), covering
+mb_w=128, but leaves the 7 interior widths (including 854x480 / 480p at
+mb_w=54) unguarded, producing severely corrupted macroblocks.
+
+Add nouveau_vp3_screen_video_size_supported() in nouveau_vp3_video.c to
+centralize the VP3 chipset check (< 0xa3, 0xaa, 0xac) and erratum width
+table, wire it as nv50's screen->base.base.is_video_size_supported hook,
+and reuse it in nv98_create_decoder() as defense in depth.
+
+Link: https://download.nvidia.com/XFree86/Linux-x86_64/340.108/README/vdpausupport.html#VdpauFeaturesNo61bcc
+Link: https://nouveau.freedesktop.org/VideoAcceleration.html
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ .../drivers/nouveau/nouveau_vp3_video.c       | 25 +++++++++++++++++++
+ .../drivers/nouveau/nouveau_vp3_video.h       |  6 +++++
+ .../drivers/nouveau/nv50/nv50_screen.c        |  1 +
+ src/gallium/drivers/nouveau/nv50/nv98_video.c |  5 ++++
+ 4 files changed, 37 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
+index cbe4843..8ce3a7a 100644
+--- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
++++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
+@@ -539,3 +539,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+ 
+    return vl_video_buffer_is_format_supported(screen, format, profile, entrypoint);
+ }
++
++bool
++nouveau_vp3_screen_video_size_supported(struct pipe_screen *pscreen,
++                                        enum pipe_video_profile profile,
++                                        enum pipe_video_entrypoint entrypoint,
++                                        unsigned width, unsigned height)
++{
++   const int chipset = nouveau_screen(pscreen)->device->chipset;
++   const bool vp3 = chipset < 0xa3 || chipset == 0xaa || chipset == 0xac;
++
++   if (vp3 &&
++       entrypoint == PIPE_VIDEO_ENTRYPOINT_BITSTREAM &&
++       u_reduce_video_profile(profile) == PIPE_VIDEO_FORMAT_MPEG4_AVC) {
++      unsigned mb_w = mb(width);
++      /* NVIDIA Linux Driver README, Appendix G ("VDPAU Features Note 1"):
++       * Feature Set B (VP3) cannot decode H.264 streams with widths of
++       * 49, 54, 59, 64, 113, 118, 123, or 128 macroblocks.
++       */
++      if (mb_w == 49 || mb_w == 54 || mb_w == 59 || mb_w == 64 ||
++          mb_w == 113 || mb_w == 118 || mb_w == 123 || mb_w == 128)
++         return false;
++   }
++
++   return true;
++}
+diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.h b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
+index aaaa2b3..07ce833 100644
+--- a/src/gallium/drivers/nouveau/nouveau_vp3_video.h
++++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
+@@ -245,6 +245,12 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+                                    enum pipe_video_profile profile,
+                                    enum pipe_video_entrypoint entrypoint);
+ 
++bool
++nouveau_vp3_screen_video_size_supported(struct pipe_screen *pscreen,
++                                        enum pipe_video_profile profile,
++                                        enum pipe_video_entrypoint entrypoint,
++                                        unsigned width, unsigned height);
++
+ static inline void
+ nouveau_vp3_object_del(int fd, struct nouveau_object **pobj)
+ {
+diff --git a/src/gallium/drivers/nouveau/nv50/nv50_screen.c b/src/gallium/drivers/nouveau/nv50/nv50_screen.c
+index a8099d8..276c128 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv50_screen.c
++++ b/src/gallium/drivers/nouveau/nv50/nv50_screen.c
+@@ -757,6 +757,7 @@ nv50_screen_create(struct nouveau_device *dev)
+       /* VP3/4 */
+       screen->base.base.get_video_param = nouveau_vp3_screen_get_video_param;
+       screen->base.base.is_video_format_supported = nouveau_vp3_screen_video_supported;
++      screen->base.base.is_video_size_supported = nouveau_vp3_screen_video_size_supported;
+    }
+ 
+    ret = nouveau_bo_new(dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP, 0, 4096,
+diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
+index 6a1eb53..0aa92a4 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
++++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
+@@ -101,6 +101,11 @@ nv98_create_decoder(struct pipe_context *context,
+       return NULL;
+    }
+ 
++   if (!nouveau_vp3_screen_video_size_supported(&screen->base, templ->profile,
++                                                templ->entrypoint,
++                                                templ->width, templ->height))
++      return NULL;
++
+    dec = CALLOC_STRUCT(nouveau_vp3_decoder);
+    if (!dec)
+       return NULL;
+-- 
+2.53.0
+

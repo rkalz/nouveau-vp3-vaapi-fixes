@@ -1,4 +1,4 @@
-From ced6439d3f3757681d9e7c227df7c831ceabc776 Mon Sep 17 00:00:00 2001
+From debf6ab6badc545b5c441382fc51c43cedea743e Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:10:01 -0600
 Subject: [PATCH 4/9] nouveau/nv98: fix PPP output stride and allow GART spill

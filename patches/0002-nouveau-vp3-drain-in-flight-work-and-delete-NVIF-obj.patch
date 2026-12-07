@@ -1,4 +1,4 @@
-From b42d333a619be3f2eaa4553b550c54df4c0ef07a Mon Sep 17 00:00:00 2001
+From be84696b1692e26b53b1f2bd097c4f6af95efcc8 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:10:01 -0600
 Subject: [PATCH 2/9] nouveau/vp3: drain in-flight work and delete NVIF objects

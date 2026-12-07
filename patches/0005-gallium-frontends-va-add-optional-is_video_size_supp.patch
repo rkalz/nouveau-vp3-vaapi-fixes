@@ -1,0 +1,113 @@
+From f44f1ffa69a307104732e3a5268eebfdfc1459d4 Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:30:54 -0600
+Subject: [PATCH 5/9] gallium,frontends/va: add optional
+ is_video_size_supported() hook
+
+Add an optional pipe_screen::is_video_size_supported() callback (and
+corresponding driver_trace wrapper) for drivers that have per-resolution
+decode errata beyond static MIN/MAX_WIDTH and MIN/MAX_HEIGHT bounds.
+
+Query pscreen->is_video_size_supported() from vlVaCreateContext() and
+return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED when rejected, keeping
+driver-specific erratum logic out of frontends/va so browsers such as
+Firefox and Chromium can fall back cleanly to software decode on
+affected streams without disabling VA-API for other resolutions.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ .../auxiliary/driver_trace/tr_screen.c        | 29 +++++++++++++++++++
+ src/gallium/frontends/va/context.c            |  6 ++++
+ src/gallium/include/pipe/p_screen.h           | 11 +++++++
+ 3 files changed, 46 insertions(+)
+
+diff --git a/src/gallium/auxiliary/driver_trace/tr_screen.c b/src/gallium/auxiliary/driver_trace/tr_screen.c
+index 7f41c0d..b3c9c64 100644
+--- a/src/gallium/auxiliary/driver_trace/tr_screen.c
++++ b/src/gallium/auxiliary/driver_trace/tr_screen.c
+@@ -208,6 +208,34 @@ trace_screen_is_video_format_supported(struct pipe_screen *_screen,
+    return result;
+ }
+ 
++static bool
++trace_screen_is_video_size_supported(struct pipe_screen *_screen,
++                                     enum pipe_video_profile profile,
++                                     enum pipe_video_entrypoint entrypoint,
++                                     unsigned width, unsigned height)
++{
++   struct trace_screen *tr_scr = trace_screen(_screen);
++   struct pipe_screen *screen = tr_scr->screen;
++   bool result;
++
++   trace_dump_call_begin("pipe_screen", "is_video_size_supported");
++
++   trace_dump_arg(ptr, screen);
++   trace_dump_arg_enum(pipe_video_profile, profile);
++   trace_dump_arg_enum(pipe_video_entrypoint, entrypoint);
++   trace_dump_arg(uint, width);
++   trace_dump_arg(uint, height);
++
++   result = screen->is_video_size_supported(screen, profile, entrypoint,
++                                            width, height);
++
++   trace_dump_ret(bool, result);
++
++   trace_dump_call_end();
++
++   return result;
++}
++
+ static void
+ trace_screen_driver_thread_add_job(struct pipe_screen *_screen,
+                                    void *data, struct util_queue_fence *fence,
+@@ -1479,6 +1507,7 @@ trace_screen_create(struct pipe_screen *screen)
+    SCR_INIT(get_video_param);
+    tr_scr->base.is_format_supported = trace_screen_is_format_supported;
+    SCR_INIT(is_video_format_supported);
++   SCR_INIT(is_video_size_supported);
+    assert(screen->context_create);
+    tr_scr->base.context_create = trace_screen_context_create;
+    tr_scr->base.resource_create = trace_screen_resource_create;
+diff --git a/src/gallium/frontends/va/context.c b/src/gallium/frontends/va/context.c
+index a0f46fa..050bc1e 100644
+--- a/src/gallium/frontends/va/context.c
++++ b/src/gallium/frontends/va/context.c
+@@ -299,6 +299,12 @@ vlVaCreateContext(VADriverContextP ctx, VAConfigID config_id, int picture_width,
+       if (picture_width < min_supported_width || picture_height < min_supported_height ||
+           picture_width > max_supported_width || picture_height > max_supported_height)
+          return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
++
++      if (drv->vscreen->pscreen->is_video_size_supported &&
++          !drv->vscreen->pscreen->is_video_size_supported(drv->vscreen->pscreen,
++                         config->profile, config->entrypoint,
++                         picture_width, picture_height))
++         return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
+    }
+ 
+    context = CALLOC(1, sizeof(vlVaContext));
+diff --git a/src/gallium/include/pipe/p_screen.h b/src/gallium/include/pipe/p_screen.h
+index f17ea21..37c462f 100644
+--- a/src/gallium/include/pipe/p_screen.h
++++ b/src/gallium/include/pipe/p_screen.h
+@@ -232,6 +232,17 @@ struct pipe_screen {
+                                      enum pipe_video_profile profile,
+                                      enum pipe_video_entrypoint entrypoint);
+ 
++   /**
++    * Optional check for whether a specific video frame size is supported for
++    * the given codec/profile/entrypoint beyond the min/max bounds.
++    * If NULL, all sizes within PIPE_VIDEO_CAP_{MIN,MAX}_{WIDTH,HEIGHT} are
++    * assumed supported.
++    */
++   bool (*is_video_size_supported)(struct pipe_screen *,
++                                   enum pipe_video_profile profile,
++                                   enum pipe_video_entrypoint entrypoint,
++                                   unsigned width, unsigned height);
++
+    /**
+     * Check if we can actually create the given resource (test the dimension,
+     * overall size, etc).  Used to implement proxy textures.
+-- 
+2.53.0
+

@@ -1,4 +1,4 @@
-From afc702a2e8ec9ae69af97ea38b89f3a6dffc72e3 Mon Sep 17 00:00:00 2001
+From 3fb29123db084e5890591b9f7eff7eeff535ef05 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:10:01 -0600
 Subject: [PATCH 3/9] nouveau/vp3: allow progressive fallback and skip surface

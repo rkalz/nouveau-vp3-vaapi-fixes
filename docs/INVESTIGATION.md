@@ -48,7 +48,9 @@ This document records the kernel/Mesa debugging, root causes, dead ends, and ver
     > *"GPUs with this note may not support H.264 streams with the following widths: 49, 54, 59, 64, 113, 118, 123, 128 macroblocks (769-784, 849-864, 929-944, 1009-1024, 1793-1808, 1873-1888, 1953-1968, 2033-2048 pixels)."*
   - Under [VDPAU Feature Set B](https://download.nvidia.com/XFree86/Linux-x86_64/340.108/README/vdpausupport.html#VdpauFeatureSet50d6b), NVIDIA also caps H.264 maximum width at `127 macroblocks (2032 pixels)` (`mb_w = 128` / `2033-2048 px`). Upstream Mesa's `nouveau_vp3_video.c` already returns `2032` for `PIPE_VIDEO_CAP_MAX_WIDTH` on VP3, leaving the 7 interior ranges unguarded.
   - [Nouveau VideoAcceleration](https://nouveau.freedesktop.org/VideoAcceleration.html) maps `VP3: NV98, NVAA, NVAC` to VDPAU Feature Set B.
-- **Fix (Patches `0005` & `0006`):** Reject those 7 broken macroblock widths cleanly with `VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED` in `vlVaCreateContext()` (and defense-in-depth `NULL` in `nv98_create_decoder()`). Both Firefox and Chrome gracefully fall back to software decode for `480p` and immediately re-engage VA-API for subsequent `720p`/`1080p` videos.
+- **Fix (Patches `0005` & `0006`):**
+  - Added an optional `pipe_screen::is_video_size_supported()` callback (plus `driver_trace` forwarding) and queried it from `vlVaCreateContext()` so `frontends/va` stays completely driver-agnostic while returning `VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED`.
+  - Centralized the VP3 chipset check (`chipset < 0xa3 || chipset == 0xaa || chipset == 0xac`) and NVIDIA erratum width list (`mb_w ∈ {49, 54, 59, 64, 113, 118, 123, 128}`) in `nouveau_vp3_screen_video_size_supported()`, wired in `nv50_screen.c` and shared as defense in depth with `nv98_create_decoder()`. Both Firefox and Chrome gracefully fall back to software decode for `480p` and immediately re-engage VA-API for subsequent `720p`/`1080p` videos.
 
 ### 7. Missing `whandle->size` + Interlaced-to-Progressive DMA-BUF Export Race (Firefox & Chrome)
 - **Symptom:**
