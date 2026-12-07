@@ -1,6 +1,6 @@
-From 4a2781917eec8d513e286270ca14e5e82641bd31 Mon Sep 17 00:00:00 2001
+From 7f6ad082608926a2313c7a8c1392283ed74ada4b Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 03:09:53 -0600
+Date: Mon, 7 Dec 2026 03:28:12 -0600
 Subject: [PATCH 09/11] frontends/va: weave interlaced surfaces to persistent
  export buffer
 
@@ -27,12 +27,12 @@ Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity
 ---
  src/gallium/frontends/va/picture.c    | 10 +++
- src/gallium/frontends/va/surface.c    | 89 +++++++++++++++++++++++++--
+ src/gallium/frontends/va/surface.c    | 90 +++++++++++++++++++++++++--
  src/gallium/frontends/va/va_private.h |  6 +-
- 3 files changed, 100 insertions(+), 5 deletions(-)
+ 3 files changed, 101 insertions(+), 5 deletions(-)
 
 diff --git a/src/gallium/frontends/va/picture.c b/src/gallium/frontends/va/picture.c
-index d33e938..68eab29 100644
+index d33e938..0b3f84e 100644
 --- a/src/gallium/frontends/va/picture.c
 +++ b/src/gallium/frontends/va/picture.c
 @@ -439,6 +439,16 @@ vlVaEndPicture(VADriverContextP ctx, VAContextID context_id)
@@ -46,14 +46,14 @@ index d33e938..68eab29 100644
 +            mtx_unlock(&drv->mutex);
 +            return ret;
 +         }
-+      } else if (surf->buffer->interlaced) {
++      } else if (surf->buffer && surf->buffer->interlaced) {
 +         surf->export_buf_dirty = true;
 +      }
     } else if (context->decoder->entrypoint == PIPE_VIDEO_ENTRYPOINT_ENCODE) {
        switch (u_reduce_video_profile(context->templat.profile)) {
        case PIPE_VIDEO_FORMAT_AV1:
 diff --git a/src/gallium/frontends/va/surface.c b/src/gallium/frontends/va/surface.c
-index ade3673..6fe5a67 100644
+index ade3673..44b30e2 100644
 --- a/src/gallium/frontends/va/surface.c
 +++ b/src/gallium/frontends/va/surface.c
 @@ -34,6 +34,7 @@
@@ -75,10 +75,10 @@ index ade3673..6fe5a67 100644
     if (surf->buffer)
        surf->buffer->destroy(surf->buffer);
     if (surf->pipe_fence)
-@@ -1178,6 +1183,58 @@ static uint32_t pipe_format_to_drm_format(enum pipe_format format)
+@@ -1177,7 +1182,60 @@ static uint32_t pipe_format_to_drm_format(enum pipe_format format)
+ }
  #endif
  
- #if VA_CHECK_VERSION(1, 1, 0)
 +VAStatus
 +vlVaSyncExportBuffer(vlVaDriver *drv, vlVaSurface *surf)
 +{
@@ -131,10 +131,12 @@ index ade3673..6fe5a67 100644
 +   return VA_STATUS_SUCCESS;
 +}
 +
+ #if VA_CHECK_VERSION(1, 1, 0)
++
  VAStatus
  vlVaExportSurfaceHandle(VADriverContextP ctx,
                          VASurfaceID surface_id,
-@@ -1218,12 +1275,35 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1218,12 +1276,35 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
     }
  
     if (surf->buffer->interlaced) {
@@ -174,7 +176,7 @@ index ade3673..6fe5a67 100644
     usage = 0;
     if (flags & VA_EXPORT_SURFACE_WRITE_ONLY)
        usage |= PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE;
-@@ -1274,6 +1354,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1274,6 +1355,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
  
        memset(&whandle, 0, sizeof(whandle));
        whandle.type = WINSYS_HANDLE_TYPE_FD;

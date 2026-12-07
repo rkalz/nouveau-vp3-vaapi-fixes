@@ -1,4 +1,4 @@
-From 10724bc60e9f5e2919e86115fffe47a321f54029 Mon Sep 17 00:00:00 2001
+From 626f1d51651d29356f646655082bedd5a04e8f17 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:56 -0600
 Subject: [PATCH 02/11] nouveau/vp3: issue NVIF_IOCTL_V0_DEL before deleting

@@ -1,6 +1,6 @@
-From 5fe1e1f0a79f4e7ba02ba2466ffdc8e1c076b657 Mon Sep 17 00:00:00 2001
+From 099a1a05a36fb00bb7f9bd25519cbd3b792ea37d Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:38:57 -0600
+Date: Mon, 7 Dec 2026 03:28:12 -0600
 Subject: [PATCH 06/11] nouveau/nv98: allow GART spillover for linear VP3
  working BOs
 
@@ -17,25 +17,17 @@ tiled miptrees.
 Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity
 ---
- src/gallium/drivers/nouveau/nv50/nv98_video.c     | 11 ++++++-----
+ src/gallium/drivers/nouveau/nv50/nv98_video.c     | 10 +++++-----
  src/gallium/drivers/nouveau/nv50/nv98_video_bsp.c | 10 +++++-----
  src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c |  2 +-
  src/gallium/drivers/nouveau/nv50/nv98_video_vp.c  |  8 ++++----
- 4 files changed, 16 insertions(+), 15 deletions(-)
+ 4 files changed, 15 insertions(+), 15 deletions(-)
 
 diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-index 2201436..613e209 100644
+index 2201436..6a1eb53 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
 +++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-@@ -101,6 +101,7 @@ nv98_create_decoder(struct pipe_context *context,
-       return NULL;
-    }
- 
-+
-    dec = CALLOC_STRUCT(nouveau_vp3_decoder);
-    if (!dec)
-       return NULL;
-@@ -181,10 +182,10 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -181,10 +181,10 @@ nv98_create_decoder(struct pipe_context *context,
     dec->base.decode_bitstream = nv98_decoder_decode_bitstream;
  
     for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH && !ret; ++i)
@@ -48,7 +40,7 @@ index 2201436..613e209 100644
                             0x100, 4 << 20, NULL, &dec->inter_bo[0]);
     if (!ret)
        nouveau_bo_ref(dec->inter_bo[0], &dec->inter_bo[1]);
-@@ -215,7 +216,7 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -215,7 +215,7 @@ nv98_create_decoder(struct pipe_context *context,
        goto fail;
     }
  
@@ -57,7 +49,7 @@ index 2201436..613e209 100644
                             0x4000, NULL, &dec->fw_bo);
     if (ret)
        goto fail;
-@@ -225,14 +226,14 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -225,14 +225,14 @@ nv98_create_decoder(struct pipe_context *context,
        goto fw_fail;
  
     if (codec != 3) {

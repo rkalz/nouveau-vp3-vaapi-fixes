@@ -1,4 +1,4 @@
-From 6feb2ca2f7abeca8719ed5dbf3735d708a357aef Mon Sep 17 00:00:00 2001
+From e66119108ab67f59ee0e754136c7257ae81fafa1 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
 Subject: [PATCH 04/11] nouveau/vp3: allow progressive fallback and skip
@@ -19,7 +19,7 @@ Assisted-by: Antigravity
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-index da91e02..9f517ae 100644
+index 45c20d3..9c1f06f 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 @@ -103,7 +103,7 @@ nouveau_vp3_video_buffer_create(struct pipe_context *pipe,
@@ -31,7 +31,7 @@ index da91e02..9f517ae 100644
        return vl_video_buffer_create(pipe, templat);
  
     assert(templat->interlaced);
-@@ -527,6 +527,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
+@@ -529,6 +529,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
        }
     case PIPE_VIDEO_CAP_SUPPORTS_PROGRESSIVE:
        return false;

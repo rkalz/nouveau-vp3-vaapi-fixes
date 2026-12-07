@@ -106,7 +106,7 @@ index b144b89..45784c6 100644
     if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
        return nouveau_bo_name_get(bo, &whandle->handle) == 0;
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-index 5130ed6..32da8e5 100644
+index 5130ed6..8e1255d 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 @@ -22,10 +22,14 @@
@@ -133,7 +133,7 @@ index 5130ed6..32da8e5 100644
        return vl_video_buffer_create(pipe, templat);
  
     assert(templat->interlaced);
-@@ -201,27 +205,49 @@ nouveau_vp3_decoder_end_frame(struct pipe_video_codec *decoder,
+@@ -201,27 +205,51 @@ nouveau_vp3_decoder_end_frame(struct pipe_video_codec *decoder,
     return 0;
  }
  
@@ -180,6 +180,8 @@ index 5130ed6..32da8e5 100644
 +         BO_WAIT(screen, dec->ref_bo, NOUVEAU_BO_RDWR, dec->client);
 +      if (dec->inter_bo[0])
 +         BO_WAIT(screen, dec->inter_bo[0], NOUVEAU_BO_RDWR, dec->client);
++      if (dec->inter_bo[1] && dec->inter_bo[1] != dec->inter_bo[0])
++         BO_WAIT(screen, dec->inter_bo[1], NOUVEAU_BO_RDWR, dec->client);
 +      for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH; ++i) {
 +         if (dec->bsp_bo[i])
 +            BO_WAIT(screen, dec->bsp_bo[i], NOUVEAU_BO_RDWR, dec->client);
@@ -197,7 +199,7 @@ index 5130ed6..32da8e5 100644
  
     if (dec->channel[0] != dec->channel[1]) {
        for (i = 0; i < 3; ++i) {
-@@ -233,6 +259,18 @@ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
+@@ -233,6 +261,18 @@ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
        nouveau_object_del(dec->channel);
     }
  
@@ -216,7 +218,7 @@ index 5130ed6..32da8e5 100644
     FREE(dec);
  }
  
-@@ -408,7 +446,7 @@ firmware_present(struct pipe_screen *pscreen, enum pipe_video_profile profile)
+@@ -408,7 +448,7 @@ firmware_present(struct pipe_screen *pscreen, enum pipe_video_profile profile)
                                 NULL, 0, &bsp);
           if (bsp)
              screen->firmware_info.profiles_present |= 1;
@@ -225,7 +227,7 @@ index 5130ed6..32da8e5 100644
           nouveau_object_del(&channel);
        }
        screen->firmware_info.profiles_checked |= 1;
-@@ -489,6 +527,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
+@@ -489,6 +529,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
        }
     case PIPE_VIDEO_CAP_SUPPORTS_PROGRESSIVE:
        return false;
@@ -234,7 +236,7 @@ index 5130ed6..32da8e5 100644
     case PIPE_VIDEO_CAP_MAX_MACROBLOCKS:
        switch (codec) {
        case PIPE_VIDEO_FORMAT_MPEG12:
-@@ -522,3 +562,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+@@ -522,3 +564,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
  
     return vl_video_buffer_is_format_supported(screen, format, profile, entrypoint);
  }
@@ -444,7 +446,7 @@ index a0f46fa..050bc1e 100644
  
     context = CALLOC(1, sizeof(vlVaContext));
 diff --git a/src/gallium/frontends/va/picture.c b/src/gallium/frontends/va/picture.c
-index d33e938..68eab29 100644
+index d33e938..0b3f84e 100644
 --- a/src/gallium/frontends/va/picture.c
 +++ b/src/gallium/frontends/va/picture.c
 @@ -439,6 +439,16 @@ vlVaEndPicture(VADriverContextP ctx, VAContextID context_id)
@@ -458,14 +460,14 @@ index d33e938..68eab29 100644
 +            mtx_unlock(&drv->mutex);
 +            return ret;
 +         }
-+      } else if (surf->buffer->interlaced) {
++      } else if (surf->buffer && surf->buffer->interlaced) {
 +         surf->export_buf_dirty = true;
 +      }
     } else if (context->decoder->entrypoint == PIPE_VIDEO_ENTRYPOINT_ENCODE) {
        switch (u_reduce_video_profile(context->templat.profile)) {
        case PIPE_VIDEO_FORMAT_AV1:
 diff --git a/src/gallium/frontends/va/surface.c b/src/gallium/frontends/va/surface.c
-index ade3673..6fe5a67 100644
+index ade3673..44b30e2 100644
 --- a/src/gallium/frontends/va/surface.c
 +++ b/src/gallium/frontends/va/surface.c
 @@ -34,6 +34,7 @@
@@ -487,10 +489,10 @@ index ade3673..6fe5a67 100644
     if (surf->buffer)
        surf->buffer->destroy(surf->buffer);
     if (surf->pipe_fence)
-@@ -1178,6 +1183,58 @@ static uint32_t pipe_format_to_drm_format(enum pipe_format format)
+@@ -1177,7 +1182,60 @@ static uint32_t pipe_format_to_drm_format(enum pipe_format format)
+ }
  #endif
  
- #if VA_CHECK_VERSION(1, 1, 0)
 +VAStatus
 +vlVaSyncExportBuffer(vlVaDriver *drv, vlVaSurface *surf)
 +{
@@ -543,10 +545,12 @@ index ade3673..6fe5a67 100644
 +   return VA_STATUS_SUCCESS;
 +}
 +
+ #if VA_CHECK_VERSION(1, 1, 0)
++
  VAStatus
  vlVaExportSurfaceHandle(VADriverContextP ctx,
                          VASurfaceID surface_id,
-@@ -1218,12 +1275,35 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1218,12 +1276,35 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
     }
  
     if (surf->buffer->interlaced) {
@@ -586,7 +590,7 @@ index ade3673..6fe5a67 100644
     usage = 0;
     if (flags & VA_EXPORT_SURFACE_WRITE_ONLY)
        usage |= PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE;
-@@ -1274,6 +1354,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1274,6 +1355,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
  
        memset(&whandle, 0, sizeof(whandle));
        whandle.type = WINSYS_HANDLE_TYPE_FD;

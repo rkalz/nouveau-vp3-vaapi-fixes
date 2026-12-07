@@ -1,4 +1,4 @@
-From 0289e8a490f09221d8b3b2307dfe6cf8bf5e945a Mon Sep 17 00:00:00 2001
+From dbc81c55439129bdadb49b0fe319081ac5d27251 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
 Subject: [PATCH 05/11] nouveau/nv98: use backing miptree pitch for PPP

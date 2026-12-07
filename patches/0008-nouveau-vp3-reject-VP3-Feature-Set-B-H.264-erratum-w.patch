@@ -1,6 +1,6 @@
-From eb7fbf8e19a6c1a212b6dc42eb901ea7ec2de67e Mon Sep 17 00:00:00 2001
+From 8b4d86e68a8ccd8446cb35ef48f85b1f9a9ff405 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:38:57 -0600
+Date: Mon, 7 Dec 2026 03:28:12 -0600
 Subject: [PATCH 08/11] nouveau/vp3: reject VP3 Feature Set B H.264 erratum
  widths
 
@@ -27,14 +27,14 @@ Assisted-by: Antigravity
  .../drivers/nouveau/nouveau_vp3_video.c       | 25 +++++++++++++++++++
  .../drivers/nouveau/nouveau_vp3_video.h       |  6 +++++
  .../drivers/nouveau/nv50/nv50_screen.c        |  1 +
- src/gallium/drivers/nouveau/nv50/nv98_video.c |  4 +++
- 4 files changed, 36 insertions(+)
+ src/gallium/drivers/nouveau/nv50/nv98_video.c |  5 ++++
+ 4 files changed, 37 insertions(+)
 
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-index 9f517ae..32da8e5 100644
+index 9c1f06f..8e1255d 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-@@ -562,3 +562,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+@@ -564,3 +564,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
  
     return vl_video_buffer_is_format_supported(screen, format, profile, entrypoint);
  }
@@ -90,10 +90,10 @@ index a8099d8..276c128 100644
  
     ret = nouveau_bo_new(dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP, 0, 4096,
 diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-index 613e209..0aa92a4 100644
+index 6a1eb53..0aa92a4 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
 +++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-@@ -101,6 +101,10 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -101,6 +101,11 @@ nv98_create_decoder(struct pipe_context *context,
        return NULL;
     }
  
@@ -101,9 +101,10 @@ index 613e209..0aa92a4 100644
 +                                                templ->entrypoint,
 +                                                templ->width, templ->height))
 +      return NULL;
- 
++
     dec = CALLOC_STRUCT(nouveau_vp3_decoder);
     if (!dec)
+       return NULL;
 -- 
 2.53.0
 

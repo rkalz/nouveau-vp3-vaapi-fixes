@@ -1,4 +1,4 @@
-From b17ee3438263e1e217e0564c999e2ffd4a563f25 Mon Sep 17 00:00:00 2001
+From dae507fa1a235e125698b85fbd7b6e12639cdd8e Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:56 -0600
 Subject: [PATCH 01/11] nouveau: populate whandle->size and default modifier on

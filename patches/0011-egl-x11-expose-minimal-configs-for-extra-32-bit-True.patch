@@ -1,4 +1,4 @@
-From 35721d003bfa0edf691032e4852a75fed68dfb2e Mon Sep 17 00:00:00 2001
+From 65a918df18f0b8222c4dd735ec93058faeb15fe2 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 03:09:53 -0600
 Subject: [PATCH 11/11] egl/x11: expose minimal configs for extra 32-bit

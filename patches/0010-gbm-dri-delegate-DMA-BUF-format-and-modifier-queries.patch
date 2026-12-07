@@ -1,4 +1,4 @@
-From 5c044718259aa2c6706cef27f676831a974f78c6 Mon Sep 17 00:00:00 2001
+From 991d740e20e6db05943ce503b4004524509ab51b Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
 Subject: [PATCH 10/11] gbm/dri: delegate DMA-BUF format and modifier queries
