@@ -1,0 +1,44 @@
+From 600b424dcf41c9822c997851b986f140919ff285 Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:38:56 -0600
+Subject: [PATCH 01/10] nouveau: populate whandle->size and default modifier on
+ BO export
+
+Populate whandle->size from bo->size and initialize whandle->modifier to
+DRM_FORMAT_MOD_INVALID in nouveau_screen_bo_get_handle(). Downstream
+PRIME DMA-BUF consumers (such as vaExportSurfaceHandle and GBM) expect
+winsys_handle->size to report the buffer byte size, and leaving
+whandle->modifier at zero causes callers that zero-initialize whandle
+(so 0 == DRM_FORMAT_MOD_LINEAR) to misinterpret untiled/implicit exports
+on NV30/NV50 (NVC0 overwrites whandle->modifier afterward).
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/gallium/drivers/nouveau/nouveau_screen.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_screen.c b/src/gallium/drivers/nouveau/nouveau_screen.c
+index b144b89..45784c6 100644
+--- a/src/gallium/drivers/nouveau/nouveau_screen.c
++++ b/src/gallium/drivers/nouveau/nouveau_screen.c
+@@ -18,6 +18,7 @@
+ #include <errno.h>
+ #include <stdlib.h>
+ 
++#include "drm-uapi/drm_fourcc.h"
+ #include "drm-uapi/nouveau_drm.h"
+ #include <xf86drm.h>
+ #include "nvif/class.h"
+@@ -145,6 +146,8 @@ nouveau_screen_bo_get_handle(struct pipe_screen *pscreen,
+                              struct winsys_handle *whandle)
+ {
+    whandle->stride = stride;
++   whandle->size = bo->size;
++   whandle->modifier = DRM_FORMAT_MOD_INVALID;
+ 
+    if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
+       return nouveau_bo_name_get(bo, &whandle->handle) == 0;
+-- 
+2.53.0
+

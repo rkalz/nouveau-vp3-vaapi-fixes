@@ -1,0 +1,95 @@
+From 8847822c550e1bdc36ebd6fe79b0a9102f9c6eac Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:38:56 -0600
+Subject: [PATCH 02/10] nouveau/vp3: issue NVIF_IOCTL_V0_DEL before deleting
+ engine objects
+
+On Linux 7.0 kernels, nouveau_abi16 does not clear stale engine objects
+when closing a probe channel unless NVIF_IOCTL_V0_DEL is issued, while
+libdrm's nouveau_object_del() skips the ioctl on subchannel objects
+with handle == 0. Consequently firmware_present() left a dangling engine
+object on the device, causing subsequent decoder creation to fail with
+-EEXIST during vaRenderPicture().
+
+Keep nouveau_vp3_object_del() private to nouveau_vp3_video.c and issue
+NVIF_IOCTL_V0_DEL before calling nouveau_object_del() in both
+firmware_present() and nouveau_vp3_decoder_destroy().
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ .../drivers/nouveau/nouveau_vp3_video.c       | 33 ++++++++++++++++---
+ 1 file changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
+index 5130ed6..fe16ce8 100644
+--- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
++++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
+@@ -22,10 +22,14 @@
+ 
+ #include <sys/mman.h>
+ #include <sys/stat.h>
++#include <stdint.h>
+ #include <stdio.h>
+ #include <fcntl.h>
+ 
++#include <xf86drm.h>
+ #include <nvif/class.h>
++#include <nvif/ioctl.h>
++#include "drm-uapi/nouveau_drm.h"
+ 
+ #include "nouveau_winsys.h"
+ #include "nouveau_screen.h"
+@@ -201,6 +205,25 @@ nouveau_vp3_decoder_end_frame(struct pipe_video_codec *decoder,
+    return 0;
+ }
+ 
++static void
++nouveau_vp3_object_del(int fd, struct nouveau_object **pobj)
++{
++   if (!pobj || !*pobj)
++      return;
++   if (fd >= 0) {
++      struct nvif_ioctl_v0 del = {
++         .version = 0,
++         .type = NVIF_IOCTL_V0_DEL,
++         .owner = NVIF_IOCTL_V0_OWNER_ANY,
++         .route = 0,
++         .token = 0,
++         .object = (uintptr_t)(*pobj),
++      };
++      drmCommandWrite(fd, DRM_NOUVEAU_NVIF, &del, sizeof(del));
++   }
++   nouveau_object_del(pobj);
++}
++
+ static void
+ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
+ {
+@@ -219,9 +242,11 @@ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
+    for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH; ++i)
+       nouveau_bo_ref(NULL, &dec->bsp_bo[i]);
+ 
+-   nouveau_object_del(&dec->bsp);
+-   nouveau_object_del(&dec->vp);
+-   nouveau_object_del(&dec->ppp);
++   int drm_fd = (dec->client && dec->client->device) ?
++                nouveau_drm(&dec->client->device->object)->fd : -1;
++   nouveau_vp3_object_del(drm_fd, &dec->bsp);
++   nouveau_vp3_object_del(drm_fd, &dec->vp);
++   nouveau_vp3_object_del(drm_fd, &dec->ppp);
+ 
+    if (dec->channel[0] != dec->channel[1]) {
+       for (i = 0; i < 3; ++i) {
+@@ -408,7 +433,7 @@ firmware_present(struct pipe_screen *pscreen, enum pipe_video_profile profile)
+                                NULL, 0, &bsp);
+          if (bsp)
+             screen->firmware_info.profiles_present |= 1;
+-         nouveau_object_del(&bsp);
++         nouveau_vp3_object_del(screen->drm->fd, &bsp);
+          nouveau_object_del(&channel);
+       }
+       screen->firmware_info.profiles_checked |= 1;
+-- 
+2.53.0
+

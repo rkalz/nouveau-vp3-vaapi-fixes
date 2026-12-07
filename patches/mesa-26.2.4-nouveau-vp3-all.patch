@@ -1,42 +1,3 @@
-diff --git a/src/egl/drivers/dri2/platform_x11.c b/src/egl/drivers/dri2/platform_x11.c
-index a31a9d3..e8982ed 100644
---- a/src/egl/drivers/dri2/platform_x11.c
-+++ b/src/egl/drivers/dri2/platform_x11.c
-@@ -607,7 +607,15 @@ dri2_x11_add_configs_for_visuals(struct dri2_egl_display *dri2_dpy,
-       visuals = xcb_depth_visuals(d.data);
- 
-       for (int i = 0; i < xcb_depth_visuals_length(d.data); i++) {
--         if (class_added[visuals[i]._class])
-+         bool extra_visual = class_added[visuals[i]._class];
-+
-+         /* Expose minimal configs for additional 32-bit TrueColor visuals so
-+          * X11 clients picking a depth=0/stencil=0 RGBA visual (e.g. Chromium
-+          * under ANGLE GL-EGL) find a matching EGL_NATIVE_VISUAL_ID.
-+          */
-+         if (extra_visual &&
-+             (d.data->depth != 32 ||
-+              visuals[i]._class != XCB_VISUAL_CLASS_TRUE_COLOR))
-             continue;
- 
-          class_added[visuals[i]._class] = EGL_TRUE;
-@@ -647,6 +655,17 @@ dri2_x11_add_configs_for_visuals(struct dri2_egl_display *dri2_dpy,
-             int shifts[4];
-             unsigned int sizes[4];
- 
-+            if (extra_visual) {
-+               unsigned int depth_size = 0, stencil_size = 0, sample_buffers = 0;
-+               driGetConfigAttrib(config, __DRI_ATTRIB_DEPTH_SIZE, &depth_size);
-+               driGetConfigAttrib(config, __DRI_ATTRIB_STENCIL_SIZE,
-+                                  &stencil_size);
-+               driGetConfigAttrib(config, __DRI_ATTRIB_SAMPLE_BUFFERS,
-+                                  &sample_buffers);
-+               if (depth_size != 0 || stencil_size != 0 || sample_buffers != 0)
-+                  continue;
-+            }
-+
-             dri2_get_shifts_and_sizes(config, shifts, sizes);
- 
-             if (memcmp(shifts, rgb_shifts, sizeof(rgb_shifts)) != 0 ||
 diff --git a/src/gallium/auxiliary/driver_trace/tr_screen.c b/src/gallium/auxiliary/driver_trace/tr_screen.c
 index 7f41c0d..b3c9c64 100644
 --- a/src/gallium/auxiliary/driver_trace/tr_screen.c
@@ -85,22 +46,46 @@ index 7f41c0d..b3c9c64 100644
     tr_scr->base.context_create = trace_screen_context_create;
     tr_scr->base.resource_create = trace_screen_resource_create;
 diff --git a/src/gallium/drivers/nouveau/nouveau_screen.c b/src/gallium/drivers/nouveau/nouveau_screen.c
-index b144b89..f483f25 100644
+index b144b89..45784c6 100644
 --- a/src/gallium/drivers/nouveau/nouveau_screen.c
 +++ b/src/gallium/drivers/nouveau/nouveau_screen.c
-@@ -145,6 +145,7 @@ nouveau_screen_bo_get_handle(struct pipe_screen *pscreen,
+@@ -18,6 +18,7 @@
+ #include <errno.h>
+ #include <stdlib.h>
+ 
++#include "drm-uapi/drm_fourcc.h"
+ #include "drm-uapi/nouveau_drm.h"
+ #include <xf86drm.h>
+ #include "nvif/class.h"
+@@ -145,6 +146,8 @@ nouveau_screen_bo_get_handle(struct pipe_screen *pscreen,
                               struct winsys_handle *whandle)
  {
     whandle->stride = stride;
 +   whandle->size = bo->size;
++   whandle->modifier = DRM_FORMAT_MOD_INVALID;
  
     if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
        return nouveau_bo_name_get(bo, &whandle->handle) == 0;
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-index 5130ed6..8ce3a7a 100644
+index 5130ed6..32da8e5 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-@@ -99,7 +99,7 @@ nouveau_vp3_video_buffer_create(struct pipe_context *pipe,
+@@ -22,10 +22,14 @@
+ 
+ #include <sys/mman.h>
+ #include <sys/stat.h>
++#include <stdint.h>
+ #include <stdio.h>
+ #include <fcntl.h>
+ 
++#include <xf86drm.h>
+ #include <nvif/class.h>
++#include <nvif/ioctl.h>
++#include "drm-uapi/nouveau_drm.h"
+ 
+ #include "nouveau_winsys.h"
+ #include "nouveau_screen.h"
+@@ -99,7 +103,7 @@ nouveau_vp3_video_buffer_create(struct pipe_context *pipe,
     struct pipe_sampler_view sv_templ;
     struct pipe_surface surf_templ;
  
@@ -109,7 +94,30 @@ index 5130ed6..8ce3a7a 100644
        return vl_video_buffer_create(pipe, templat);
  
     assert(templat->interlaced);
-@@ -205,23 +205,26 @@ static void
+@@ -201,27 +205,49 @@ nouveau_vp3_decoder_end_frame(struct pipe_video_codec *decoder,
+    return 0;
+ }
+ 
++static void
++nouveau_vp3_object_del(int fd, struct nouveau_object **pobj)
++{
++   if (!pobj || !*pobj)
++      return;
++   if (fd >= 0) {
++      struct nvif_ioctl_v0 del = {
++         .version = 0,
++         .type = NVIF_IOCTL_V0_DEL,
++         .owner = NVIF_IOCTL_V0_OWNER_ANY,
++         .route = 0,
++         .token = 0,
++         .object = (uintptr_t)(*pobj),
++      };
++      drmCommandWrite(fd, DRM_NOUVEAU_NVIF, &del, sizeof(del));
++   }
++   nouveau_object_del(pobj);
++}
++
+ static void
  nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
  {
     struct nouveau_vp3_decoder *dec = (struct nouveau_vp3_decoder *)decoder;
@@ -150,7 +158,7 @@ index 5130ed6..8ce3a7a 100644
  
     if (dec->channel[0] != dec->channel[1]) {
        for (i = 0; i < 3; ++i) {
-@@ -233,6 +236,18 @@ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
+@@ -233,6 +259,18 @@ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
        nouveau_object_del(dec->channel);
     }
  
@@ -169,7 +177,7 @@ index 5130ed6..8ce3a7a 100644
     FREE(dec);
  }
  
-@@ -408,7 +423,7 @@ firmware_present(struct pipe_screen *pscreen, enum pipe_video_profile profile)
+@@ -408,7 +446,7 @@ firmware_present(struct pipe_screen *pscreen, enum pipe_video_profile profile)
                                 NULL, 0, &bsp);
           if (bsp)
              screen->firmware_info.profiles_present |= 1;
@@ -178,7 +186,7 @@ index 5130ed6..8ce3a7a 100644
           nouveau_object_del(&channel);
        }
        screen->firmware_info.profiles_checked |= 1;
-@@ -489,6 +504,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
+@@ -489,6 +527,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
        }
     case PIPE_VIDEO_CAP_SUPPORTS_PROGRESSIVE:
        return false;
@@ -187,7 +195,7 @@ index 5130ed6..8ce3a7a 100644
     case PIPE_VIDEO_CAP_MAX_MACROBLOCKS:
        switch (codec) {
        case PIPE_VIDEO_FORMAT_MPEG12:
-@@ -522,3 +539,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+@@ -522,3 +562,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
  
     return vl_video_buffer_is_format_supported(screen, format, profile, entrypoint);
  }
@@ -217,22 +225,10 @@ index 5130ed6..8ce3a7a 100644
 +   return true;
 +}
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.h b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
-index e490807..07ce833 100644
+index e490807..8e56247 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.h
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
-@@ -20,6 +20,11 @@
-  * OTHER DEALINGS IN THE SOFTWARE.
-  */
- 
-+#include <stdint.h>
-+#include <xf86drm.h>
-+#include <nvif/ioctl.h>
-+#include "drm-uapi/nouveau_drm.h"
-+
- #include "nouveau_winsys.h"
- 
- #include "pipe/p_defines.h"
-@@ -239,3 +244,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+@@ -239,3 +239,9 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
                                     enum pipe_format format,
                                     enum pipe_video_profile profile,
                                     enum pipe_video_entrypoint entrypoint);
@@ -242,25 +238,6 @@ index e490807..07ce833 100644
 +                                        enum pipe_video_profile profile,
 +                                        enum pipe_video_entrypoint entrypoint,
 +                                        unsigned width, unsigned height);
-+
-+static inline void
-+nouveau_vp3_object_del(int fd, struct nouveau_object **pobj)
-+{
-+   if (!pobj || !*pobj)
-+      return;
-+   if (fd >= 0) {
-+      struct nvif_ioctl_v0 del = {
-+         .version = 0,
-+         .type = NVIF_IOCTL_V0_DEL,
-+         .owner = NVIF_IOCTL_V0_OWNER_ANY,
-+         .route = 0,
-+         .token = 0,
-+         .object = (uintptr_t)(*pobj),
-+      };
-+      drmCommandWrite(fd, DRM_NOUVEAU_NVIF, &del, sizeof(del));
-+   }
-+   nouveau_object_del(pobj);
-+}
 diff --git a/src/gallium/drivers/nouveau/nv50/nv50_screen.c b/src/gallium/drivers/nouveau/nv50/nv50_screen.c
 index a8099d8..276c128 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv50_screen.c
@@ -448,7 +425,7 @@ index d33e938..6f27496 100644
        switch (u_reduce_video_profile(context->templat.profile)) {
        case PIPE_VIDEO_FORMAT_AV1:
 diff --git a/src/gallium/frontends/va/surface.c b/src/gallium/frontends/va/surface.c
-index ade3673..20934d2 100644
+index ade3673..43e1563 100644
 --- a/src/gallium/frontends/va/surface.c
 +++ b/src/gallium/frontends/va/surface.c
 @@ -34,6 +34,7 @@
@@ -505,8 +482,8 @@ index ade3673..20934d2 100644
 +         PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_REDUCED : PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL,
 +      .out_color_range = util_format_is_yuv(surf->export_buf->buffer_format) ?
 +         PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_REDUCED : PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL,
-+      .in_matrix_coefficients = PIPE_VIDEO_VPP_MCF_BT709,
-+      .out_matrix_coefficients = PIPE_VIDEO_VPP_MCF_BT709,
++      .in_matrix_coefficients = PIPE_VIDEO_VPP_MCF_UNSPECIFIED,
++      .out_matrix_coefficients = PIPE_VIDEO_VPP_MCF_UNSPECIFIED,
 +   };
 +
 +   ret = vlVaPostProc(drv, NULL, surf->buffer, surf->export_buf, &param);
@@ -625,24 +602,42 @@ index f17ea21..37c462f 100644
      * Check if we can actually create the given resource (test the dimension,
      * overall size, etc).  Used to implement proxy textures.
 diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
-index 6640f16..7b2b6fc 100644
+index 6640f16..f62882d 100644
 --- a/src/gbm/backends/dri/gbm_dri.c
 +++ b/src/gbm/backends/dri/gbm_dri.c
-@@ -379,7 +379,7 @@ gbm_dri_is_format_supported(struct gbm_device *gbm,
+@@ -379,12 +379,13 @@ gbm_dri_is_format_supported(struct gbm_device *gbm,
        return 0;
  
     format = core->v0.format_canonicalize(format);
 -   if (gbm_format_to_pipe_format(format) == 0)
-+   if (gbm_format_to_pipe_format(format) == 0 && format != DRM_FORMAT_NV12)
-       return 0;
+-      return 0;
  
     /* If there is no query, fall back to the small table which was originally
-@@ -415,7 +415,7 @@ gbm_dri_get_format_modifier_plane_count(struct gbm_device *gbm,
+     * here. */
+    if (!dri->has_dmabuf_import) {
++      if (gbm_format_to_pipe_format(format) == 0)
++         return 0;
++
+       switch (format) {
+       case GBM_FORMAT_XRGB8888:
+       case GBM_FORMAT_ARGB8888:
+@@ -395,6 +396,10 @@ gbm_dri_is_format_supported(struct gbm_device *gbm,
+       }
+    }
+ 
++   if (gbm_format_to_pipe_format(format) == 0 &&
++       (usage & (GBM_BO_USE_RENDERING | GBM_BO_USE_CURSOR)))
++      return 0;
++
+    /* This returns false if the format isn't supported */
+    if (!dri_query_dma_buf_modifiers(dri->screen, format, 0, NULL, NULL,
+                                          &count))
+@@ -415,8 +420,6 @@ gbm_dri_get_format_modifier_plane_count(struct gbm_device *gbm,
        return -1;
  
     format = core->v0.format_canonicalize(format);
 -   if (gbm_format_to_pipe_format(format) == 0)
-+   if (gbm_format_to_pipe_format(format) == 0 && format != DRM_FORMAT_NV12)
-       return -1;
+-      return -1;
  
     if (!dri2_query_dma_buf_format_modifier_attribs(dri->screen, format, modifier,
+          __DRI_IMAGE_FORMAT_MODIFIER_ATTRIB_PLANE_COUNT, &plane_count))

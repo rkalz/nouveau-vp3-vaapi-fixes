@@ -1,0 +1,36 @@
+From 79c352b0f96f35ba6ff4a0fd25712b4a63ff6466 Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 05/10] nouveau/nv98: use backing miptree pitch for PPP
+ stride_out
+
+nv98_decoder_setup_ppp() computed stride_out from mb(width0) (macroblock
+units of 16 pixels) rather than the actual backing nv50_miptree pitch,
+which NV50 aligns to 64-byte tiles. Non-64-aligned resolutions such as
+426x240 and 720x480 therefore wrote rows with mismatched stride and
+corrupted chroma/luma layout.
+
+Derive stride_out from level[0].pitch >> 4 on the target miptree.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c b/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
+index 2449963..8269d1c 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
++++ b/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
+@@ -27,7 +27,7 @@ nv98_decoder_setup_ppp(struct nouveau_vp3_decoder *dec, struct nouveau_vp3_video
+    struct nouveau_pushbuf *push = dec->pushbuf[2];
+ 
+    uint32_t stride_in = mb(dec->base.width);
+-   uint32_t stride_out = mb(target->resources[0]->width0);
++   uint32_t stride_out = ((struct nv50_miptree *)target->resources[0])->level[0].pitch >> 4;
+    uint32_t dec_h = mb(dec->base.height);
+    uint32_t dec_w = mb(dec->base.width);
+    uint64_t in_addr;
+-- 
+2.53.0
+

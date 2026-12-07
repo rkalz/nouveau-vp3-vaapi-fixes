@@ -1,22 +1,22 @@
-From 0573f45b6cb10edf3c51c330814ef2b6044811ba Mon Sep 17 00:00:00 2001
+From 4205d1baa7c0091d050020622193142fe5dc2d34 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:10:01 -0600
-Subject: [PATCH 7/9] frontends/va: weave interlaced surfaces to persistent
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 09/10] frontends/va: weave interlaced surfaces to persistent
  export buffer
 
 VA-API decoders such as nouveau VP3 allocate interlaced internal video
 buffers that cannot be directly exported as progressive multiplanar
-DMA-BUF surfaces. In addition, browsers behave differently: Firefox calls
-vaExportSurfaceHandle() after vaEndPicture() per frame, while Chromium
-calls vaExportSurfaceHandle() once per surface before vaBeginPicture()
-and caches the resulting DMA-BUF EGLImage/NativePixmap for all frames.
+DMA-BUF surfaces. Consumers also use two export lifecycles: calling
+vaExportSurfaceHandle() after each vaEndPicture(), or exporting and
+caching a surface's DMA-BUF handle once before the first vaBeginPicture()
+and reusing it across decoded frames.
 
-Attach a persistent progressive export_buf to vlVaSurface, set explicit
-DRM_FORMAT_MOD_INVALID before resource_get_handle(), wait on the VPP
-post-processing fence, and synchronize surf->buffer -> surf->export_buf
-in vlVaEndPicture() via vlVaSyncExportBuffer() so both per-frame and
-cached DMA-BUF consumers see complete progressive frames without
-stale-memory or race artifacts.
+Attach a persistent progressive export_buf to vlVaSurface, initialize
+whandle.modifier = DRM_FORMAT_MOD_INVALID before resource_get_handle(),
+wait on the VPP weave fence, and re-sync surf->buffer -> surf->export_buf
+in vlVaEndPicture() via vlVaSyncExportBuffer() using unspecified
+matrix coefficients so both export patterns receive complete progressive
+frames without stale data or race artifacts.
 
 Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity
@@ -47,7 +47,7 @@ index d33e938..6f27496 100644
        switch (u_reduce_video_profile(context->templat.profile)) {
        case PIPE_VIDEO_FORMAT_AV1:
 diff --git a/src/gallium/frontends/va/surface.c b/src/gallium/frontends/va/surface.c
-index ade3673..20934d2 100644
+index ade3673..43e1563 100644
 --- a/src/gallium/frontends/va/surface.c
 +++ b/src/gallium/frontends/va/surface.c
 @@ -34,6 +34,7 @@
@@ -104,8 +104,8 @@ index ade3673..20934d2 100644
 +         PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_REDUCED : PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL,
 +      .out_color_range = util_format_is_yuv(surf->export_buf->buffer_format) ?
 +         PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_REDUCED : PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL,
-+      .in_matrix_coefficients = PIPE_VIDEO_VPP_MCF_BT709,
-+      .out_matrix_coefficients = PIPE_VIDEO_VPP_MCF_BT709,
++      .in_matrix_coefficients = PIPE_VIDEO_VPP_MCF_UNSPECIFIED,
++      .out_matrix_coefficients = PIPE_VIDEO_VPP_MCF_UNSPECIFIED,
 +   };
 +
 +   ret = vlVaPostProc(drv, NULL, surf->buffer, surf->export_buf, &param);

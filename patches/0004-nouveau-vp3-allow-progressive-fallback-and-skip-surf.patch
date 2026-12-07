@@ -1,8 +1,8 @@
-From 3fb29123db084e5890591b9f7eff7eeff535ef05 Mon Sep 17 00:00:00 2001
+From e38951fc7712987042849bcdd3ea2e4406fe6588 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:10:01 -0600
-Subject: [PATCH 3/9] nouveau/vp3: allow progressive fallback and skip surface
- clear
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 04/10] nouveau/vp3: allow progressive fallback and skip
+ surface clear
 
 Allow nouveau_vp3_video_buffer_create() to fall back cleanly to
 vl_video_buffer_create() for progressive buffers (!templat->interlaced),
@@ -19,10 +19,10 @@ Assisted-by: Antigravity
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-index 8cd4731..cbe4843 100644
+index da91e02..9f517ae 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-@@ -99,7 +99,7 @@ nouveau_vp3_video_buffer_create(struct pipe_context *pipe,
+@@ -103,7 +103,7 @@ nouveau_vp3_video_buffer_create(struct pipe_context *pipe,
     struct pipe_sampler_view sv_templ;
     struct pipe_surface surf_templ;
  
@@ -31,7 +31,7 @@ index 8cd4731..cbe4843 100644
        return vl_video_buffer_create(pipe, templat);
  
     assert(templat->interlaced);
-@@ -504,6 +504,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
+@@ -527,6 +527,8 @@ nouveau_vp3_screen_get_video_param(struct pipe_screen *pscreen,
        }
     case PIPE_VIDEO_CAP_SUPPORTS_PROGRESSIVE:
        return false;

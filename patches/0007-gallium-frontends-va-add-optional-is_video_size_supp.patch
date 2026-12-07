@@ -1,7 +1,7 @@
-From f44f1ffa69a307104732e3a5268eebfdfc1459d4 Mon Sep 17 00:00:00 2001
+From df76e53fe28c58bad69ed5f9253510f7b9fa4dbf Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:30:54 -0600
-Subject: [PATCH 5/9] gallium,frontends/va: add optional
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 07/10] gallium,frontends/va: add optional
  is_video_size_supported() hook
 
 Add an optional pipe_screen::is_video_size_supported() callback (and
@@ -10,9 +10,9 @@ decode errata beyond static MIN/MAX_WIDTH and MIN/MAX_HEIGHT bounds.
 
 Query pscreen->is_video_size_supported() from vlVaCreateContext() and
 return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED when rejected, keeping
-driver-specific erratum logic out of frontends/va so browsers such as
-Firefox and Chromium can fall back cleanly to software decode on
-affected streams without disabling VA-API for other resolutions.
+driver-specific erratum logic out of frontends/va so callers can fall
+back cleanly to software decode on affected streams without disabling
+VA-API for other resolutions.
 
 Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity

@@ -1,36 +1,41 @@
-From debf6ab6badc545b5c441382fc51c43cedea743e Mon Sep 17 00:00:00 2001
+From ff7c834a3b6a2e6c8b9f1e162816558fdcf536a5 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:10:01 -0600
-Subject: [PATCH 4/9] nouveau/nv98: fix PPP output stride and allow GART spill
- for linear BOs
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 06/10] nouveau/nv98: allow GART spillover for linear VP3
+ working BOs
 
-1. In nv98_decoder_setup_ppp(), compute stride_out from the backing
-nv50_miptree level pitch (level[0].pitch >> 4) instead of mb(width0).
-NV50 tiled miptrees align pitch to 64-byte tile boundaries, so non-64-
-aligned widths such as 426x240 and 720x480 previously corrupted output.
-
-2. Allow linear VP3 working buffers (bsp_bo, inter_bo, fw_bo,
-bitplane_bo, ref_bo) to spill into NOUVEAU_BO_GART via
+Allow linear VP3 working buffers (bsp_bo, inter_bo, fw_bo, bitplane_bo,
+and ref_bo) to spill into NOUVEAU_BO_GART via
 NOUVEAU_BO_VRAM | NOUVEAU_BO_GART while keeping tiled output render
-targets pinned to NOUVEAU_BO_VRAM. On 256 MiB NVAC systems, large
-1080p reference pools plus browser WebRender surfaces otherwise exhaust
-VRAM and cause allocation failures, whereas NV50 GART mappings are
-always linear (memtype 0) and must not hold tiled miptrees.
+targets pinned to NOUVEAU_BO_VRAM.
+
+On 256 MiB NVAC/MCP7A systems, large 1080p H.264 reference pools plus
+compositor textures otherwise exhaust VRAM and fail allocation, whereas
+NV50 GART mappings are strictly linear (memtype 0) and must not back
+tiled miptrees.
 
 Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity
 ---
- src/gallium/drivers/nouveau/nv50/nv98_video.c     | 10 +++++-----
+ src/gallium/drivers/nouveau/nv50/nv98_video.c     | 11 ++++++-----
  src/gallium/drivers/nouveau/nv50/nv98_video_bsp.c | 10 +++++-----
- src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c |  4 ++--
+ src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c |  2 +-
  src/gallium/drivers/nouveau/nv50/nv98_video_vp.c  |  8 ++++----
- 4 files changed, 16 insertions(+), 16 deletions(-)
+ 4 files changed, 16 insertions(+), 15 deletions(-)
 
 diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-index 2201436..6a1eb53 100644
+index 2201436..613e209 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
 +++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-@@ -181,10 +181,10 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -101,6 +101,7 @@ nv98_create_decoder(struct pipe_context *context,
+       return NULL;
+    }
+ 
++
+    dec = CALLOC_STRUCT(nouveau_vp3_decoder);
+    if (!dec)
+       return NULL;
+@@ -181,10 +182,10 @@ nv98_create_decoder(struct pipe_context *context,
     dec->base.decode_bitstream = nv98_decoder_decode_bitstream;
  
     for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH && !ret; ++i)
@@ -43,7 +48,7 @@ index 2201436..6a1eb53 100644
                             0x100, 4 << 20, NULL, &dec->inter_bo[0]);
     if (!ret)
        nouveau_bo_ref(dec->inter_bo[0], &dec->inter_bo[1]);
-@@ -215,7 +215,7 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -215,7 +216,7 @@ nv98_create_decoder(struct pipe_context *context,
        goto fail;
     }
  
@@ -52,7 +57,7 @@ index 2201436..6a1eb53 100644
                             0x4000, NULL, &dec->fw_bo);
     if (ret)
        goto fail;
-@@ -225,14 +225,14 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -225,14 +226,14 @@ nv98_create_decoder(struct pipe_context *context,
        goto fw_fail;
  
     if (codec != 3) {
@@ -108,18 +113,9 @@ index 2e8bf3b..fd569b2 100644
           debug_printf("reallocating inter %u -> %u failed with %i\n",
                        inter_bo ? (unsigned)inter_bo->size : 0, (unsigned)bsp_bo->size * 4, ret);
 diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c b/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
-index 2449963..8c68d5f 100644
+index 8269d1c..8c68d5f 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
 +++ b/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
-@@ -27,7 +27,7 @@ nv98_decoder_setup_ppp(struct nouveau_vp3_decoder *dec, struct nouveau_vp3_video
-    struct nouveau_pushbuf *push = dec->pushbuf[2];
- 
-    uint32_t stride_in = mb(dec->base.width);
--   uint32_t stride_out = mb(target->resources[0]->width0);
-+   uint32_t stride_out = ((struct nv50_miptree *)target->resources[0])->level[0].pitch >> 4;
-    uint32_t dec_h = mb(dec->base.height);
-    uint32_t dec_w = mb(dec->base.width);
-    uint64_t in_addr;
 @@ -35,7 +35,7 @@ nv98_decoder_setup_ppp(struct nouveau_vp3_decoder *dec, struct nouveau_vp3_video
     struct nouveau_pushbuf_refn bo_refs[] = {
        { NULL, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM },

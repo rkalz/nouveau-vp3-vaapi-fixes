@@ -1,0 +1,67 @@
+From bd021be144694eb1738b717f05a39c43f0013d89 Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 10/10] gbm/dri: delegate DMA-BUF format and modifier queries
+ to DRI screen
+
+gbm_dri_is_format_supported() and gbm_dri_get_format_modifier_plane_count()
+previously gated on gbm_format_to_pipe_format(format) != 0 before
+querying the DRI screen, rejecting planar YUV fourccs such as
+DRM_FORMAT_NV12 even though dri_query_dma_buf_modifiers(),
+dri2_query_dma_buf_format_modifier_attribs(), and
+GBM_BO_IMPORT_FD_MODIFIER already support them.
+
+When dri->has_dmabuf_import is available, keep the visual-table check
+only for GBM_BO_USE_RENDERING | GBM_BO_USE_CURSOR (and the non-dmabuf
+fallback), and let DMA-BUF format and modifier plane-count queries go
+directly to the DRI screen.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/gbm/backends/dri/gbm_dri.c | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
+index 6640f16..f62882d 100644
+--- a/src/gbm/backends/dri/gbm_dri.c
++++ b/src/gbm/backends/dri/gbm_dri.c
+@@ -379,12 +379,13 @@ gbm_dri_is_format_supported(struct gbm_device *gbm,
+       return 0;
+ 
+    format = core->v0.format_canonicalize(format);
+-   if (gbm_format_to_pipe_format(format) == 0)
+-      return 0;
+ 
+    /* If there is no query, fall back to the small table which was originally
+     * here. */
+    if (!dri->has_dmabuf_import) {
++      if (gbm_format_to_pipe_format(format) == 0)
++         return 0;
++
+       switch (format) {
+       case GBM_FORMAT_XRGB8888:
+       case GBM_FORMAT_ARGB8888:
+@@ -395,6 +396,10 @@ gbm_dri_is_format_supported(struct gbm_device *gbm,
+       }
+    }
+ 
++   if (gbm_format_to_pipe_format(format) == 0 &&
++       (usage & (GBM_BO_USE_RENDERING | GBM_BO_USE_CURSOR)))
++      return 0;
++
+    /* This returns false if the format isn't supported */
+    if (!dri_query_dma_buf_modifiers(dri->screen, format, 0, NULL, NULL,
+                                          &count))
+@@ -415,8 +420,6 @@ gbm_dri_get_format_modifier_plane_count(struct gbm_device *gbm,
+       return -1;
+ 
+    format = core->v0.format_canonicalize(format);
+-   if (gbm_format_to_pipe_format(format) == 0)
+-      return -1;
+ 
+    if (!dri2_query_dma_buf_format_modifier_attribs(dri->screen, format, modifier,
+          __DRI_IMAGE_FORMAT_MODIFIER_ATTRIB_PLANE_COUNT, &plane_count))
+-- 
+2.53.0
+

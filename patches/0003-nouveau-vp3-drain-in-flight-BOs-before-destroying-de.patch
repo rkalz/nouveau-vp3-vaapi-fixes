@@ -1,0 +1,80 @@
+From e4ad473e595af01ac5d1169620f1eb9a438dde5a Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 03/10] nouveau/vp3: drain in-flight BOs before destroying
+ decoder engines
+
+nouveau_vp3_decoder_destroy() previously unreferenced decoder BOs and
+destroyed its Falcon engine objects and channels while decode commands
+were still in flight. During rapid resolution switches in adaptive
+bit-rate streams, this triggered g84_ectx_bind timeouts and PBSP/PMSPPP
+DMAOBJ_LIMIT faults that wedged the GPU.
+
+Wait for ref_bo, inter_bo[0], and bsp_bo[...] via BO_WAIT() before
+deleting engine objects and channels, and defer nouveau_bo_ref(NULL, ...)
+until after engine/channel teardown completes.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ .../drivers/nouveau/nouveau_vp3_video.c       | 35 +++++++++++++------
+ 1 file changed, 24 insertions(+), 11 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
+index fe16ce8..da91e02 100644
+--- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
++++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
+@@ -228,19 +228,20 @@ static void
+ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
+ {
+    struct nouveau_vp3_decoder *dec = (struct nouveau_vp3_decoder *)decoder;
++   struct nouveau_screen *screen =
++      dec->base.context ? nouveau_screen(dec->base.context->screen) : NULL;
+    int i;
+ 
+-   nouveau_bo_ref(NULL, &dec->ref_bo);
+-   nouveau_bo_ref(NULL, &dec->bitplane_bo);
+-   nouveau_bo_ref(NULL, &dec->inter_bo[0]);
+-   nouveau_bo_ref(NULL, &dec->inter_bo[1]);
+-#if NOUVEAU_VP3_DEBUG_FENCE
+-   nouveau_bo_ref(NULL, &dec->fence_bo);
+-#endif
+-   nouveau_bo_ref(NULL, &dec->fw_bo);
+-
+-   for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH; ++i)
+-      nouveau_bo_ref(NULL, &dec->bsp_bo[i]);
++   if (screen && dec->client) {
++      if (dec->ref_bo)
++         BO_WAIT(screen, dec->ref_bo, NOUVEAU_BO_RDWR, dec->client);
++      if (dec->inter_bo[0])
++         BO_WAIT(screen, dec->inter_bo[0], NOUVEAU_BO_RDWR, dec->client);
++      for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH; ++i) {
++         if (dec->bsp_bo[i])
++            BO_WAIT(screen, dec->bsp_bo[i], NOUVEAU_BO_RDWR, dec->client);
++      }
++   }
+ 
+    int drm_fd = (dec->client && dec->client->device) ?
+                 nouveau_drm(&dec->client->device->object)->fd : -1;
+@@ -258,6 +259,18 @@ nouveau_vp3_decoder_destroy(struct pipe_video_codec *decoder)
+       nouveau_object_del(dec->channel);
+    }
+ 
++   nouveau_bo_ref(NULL, &dec->ref_bo);
++   nouveau_bo_ref(NULL, &dec->bitplane_bo);
++   nouveau_bo_ref(NULL, &dec->inter_bo[0]);
++   nouveau_bo_ref(NULL, &dec->inter_bo[1]);
++#if NOUVEAU_VP3_DEBUG_FENCE
++   nouveau_bo_ref(NULL, &dec->fence_bo);
++#endif
++   nouveau_bo_ref(NULL, &dec->fw_bo);
++
++   for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH; ++i)
++      nouveau_bo_ref(NULL, &dec->bsp_bo[i]);
++
+    FREE(dec);
+ }
+ 
+-- 
+2.53.0
+

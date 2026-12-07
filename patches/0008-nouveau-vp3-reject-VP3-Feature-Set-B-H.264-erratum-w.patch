@@ -1,7 +1,7 @@
-From e122a118fe960059875ead70410df3fbcb44ddf5 Mon Sep 17 00:00:00 2001
+From 51408b46a8e967f792ee15a7276ca5c4f19feae4 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:30:54 -0600
-Subject: [PATCH 6/9] nouveau/vp3: reject VP3 Feature Set B H.264 erratum
+Date: Mon, 7 Dec 2026 02:38:57 -0600
+Subject: [PATCH 08/10] nouveau/vp3: reject VP3 Feature Set B H.264 erratum
  widths
 
 NVIDIA VP3 (Feature Set B) silicon exhibits a hardware H.264 decode
@@ -27,14 +27,14 @@ Assisted-by: Antigravity
  .../drivers/nouveau/nouveau_vp3_video.c       | 25 +++++++++++++++++++
  .../drivers/nouveau/nouveau_vp3_video.h       |  6 +++++
  .../drivers/nouveau/nv50/nv50_screen.c        |  1 +
- src/gallium/drivers/nouveau/nv50/nv98_video.c |  5 ++++
- 4 files changed, 37 insertions(+)
+ src/gallium/drivers/nouveau/nv50/nv98_video.c |  4 +++
+ 4 files changed, 36 insertions(+)
 
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.c b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-index cbe4843..8ce3a7a 100644
+index 9f517ae..32da8e5 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.c
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.c
-@@ -539,3 +539,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+@@ -562,3 +562,28 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
  
     return vl_video_buffer_is_format_supported(screen, format, profile, entrypoint);
  }
@@ -64,22 +64,19 @@ index cbe4843..8ce3a7a 100644
 +   return true;
 +}
 diff --git a/src/gallium/drivers/nouveau/nouveau_vp3_video.h b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
-index aaaa2b3..07ce833 100644
+index e490807..8e56247 100644
 --- a/src/gallium/drivers/nouveau/nouveau_vp3_video.h
 +++ b/src/gallium/drivers/nouveau/nouveau_vp3_video.h
-@@ -245,6 +245,12 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+@@ -239,3 +239,9 @@ nouveau_vp3_screen_video_supported(struct pipe_screen *screen,
+                                    enum pipe_format format,
                                     enum pipe_video_profile profile,
                                     enum pipe_video_entrypoint entrypoint);
- 
++
 +bool
 +nouveau_vp3_screen_video_size_supported(struct pipe_screen *pscreen,
 +                                        enum pipe_video_profile profile,
 +                                        enum pipe_video_entrypoint entrypoint,
 +                                        unsigned width, unsigned height);
-+
- static inline void
- nouveau_vp3_object_del(int fd, struct nouveau_object **pobj)
- {
 diff --git a/src/gallium/drivers/nouveau/nv50/nv50_screen.c b/src/gallium/drivers/nouveau/nv50/nv50_screen.c
 index a8099d8..276c128 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv50_screen.c
@@ -93,10 +90,10 @@ index a8099d8..276c128 100644
  
     ret = nouveau_bo_new(dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP, 0, 4096,
 diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-index 6a1eb53..0aa92a4 100644
+index 613e209..0aa92a4 100644
 --- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
 +++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
-@@ -101,6 +101,11 @@ nv98_create_decoder(struct pipe_context *context,
+@@ -101,6 +101,10 @@ nv98_create_decoder(struct pipe_context *context,
        return NULL;
     }
  
@@ -104,10 +101,9 @@ index 6a1eb53..0aa92a4 100644
 +                                                templ->entrypoint,
 +                                                templ->width, templ->height))
 +      return NULL;
-+
+ 
     dec = CALLOC_STRUCT(nouveau_vp3_decoder);
     if (!dec)
-       return NULL;
 -- 
 2.53.0
 
