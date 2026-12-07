@@ -5,14 +5,21 @@ Subject: [PATCH 5/9] nouveau/nv98: reject VP3 silicon-broken H.264 macroblock
  widths
 
 NVIDIA VP3 (Feature Set B) silicon exhibits a hardware H.264 decode
-erratum for macroblock widths 49, 54, 59, 64, 113, 118, and 123 (which
-includes 854x480 / 480p at mb_w=54), producing severely corrupted
-macroblocks.
+erratum documented in NVIDIA's Linux driver README (Appendix G, "VDPAU
+Features Note 1"): Feature Set B hardware cannot decode H.264 streams
+with widths of 49, 54, 59, 64, 113, 118, 123, or 128 macroblocks
+(769-784, 849-864, 929-944, 1009-1024, 1793-1808, 1873-1888, 1953-1968,
+and 2033-2048 pixels). Upstream nouveau_vp3_video.c already caps
+PIPE_VIDEO_CAP_MAX_WIDTH at 2032 pixels (127 macroblocks), covering
+mb_w=128, but leaves the 7 interior widths (including 854x480 / 480p at
+mb_w=54) unguarded, producing severely corrupted macroblocks.
 
-Reject those unsupported H.264 widths in nv98_create_decoder() on VP3
-chipsets (< 0xa3, 0xaa, 0xac) so callers cleanly fall back to software
-decode instead of rendering corrupted video.
+Reject those remaining unsupported H.264 widths in nv98_create_decoder()
+on VP3 chipsets (< 0xa3, 0xaa, 0xac) so callers cleanly fall back to
+software decode instead of rendering corrupted video.
 
+Link: https://download.nvidia.com/XFree86/Linux-x86_64/340.108/README/vdpausupport.html#VdpauFeaturesNo61bcc
+Link: https://nouveau.freedesktop.org/VideoAcceleration.html
 Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity
 ---

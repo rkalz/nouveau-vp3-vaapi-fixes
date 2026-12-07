@@ -7,10 +7,15 @@ Subject: [PATCH 6/9] frontends/va: reject VP3 H.264 erratum widths with
 In vlVaCreateContext(), return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED
 early when creating an H.264 decode context against a VP3-capped
 driver (max_supported_width == 2032) for macroblock widths 49, 54, 59,
-64, 113, 118, or 123. Returning the explicit VA resolution error lets
-browsers (Firefox and Chromium) fall back cleanly to software H.264
-decoding for 854x480 (480p) without disabling VA-API for other streams.
+64, 113, 118, or 123. This enforces NVIDIA's documented VDPAU Feature
+Set B ("VDPAU Features Note 1") H.264 width erratum (macroblock width
+128 is already excluded by the max_supported_width == 2032 cap).
 
+Returning the explicit VA resolution error lets browsers (Firefox and
+Chromium) fall back cleanly to software H.264 decoding for 854x480
+(480p) without disabling VA-API for other streams.
+
+Link: https://download.nvidia.com/XFree86/Linux-x86_64/340.108/README/vdpausupport.html#VdpauFeaturesNo61bcc
 Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity
 ---
