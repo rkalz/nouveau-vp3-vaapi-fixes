@@ -1,0 +1,42 @@
+From e6d3e74d8d626ac9af0a7cef8c1c5524b4a23d49 Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:10:01 -0600
+Subject: [PATCH 6/9] frontends/va: reject VP3 H.264 erratum widths with
+ unsupported status
+
+In vlVaCreateContext(), return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED
+early when creating an H.264 decode context against a VP3-capped
+driver (max_supported_width == 2032) for macroblock widths 49, 54, 59,
+64, 113, 118, or 123. Returning the explicit VA resolution error lets
+browsers (Firefox and Chromium) fall back cleanly to software H.264
+decoding for 854x480 (480p) without disabling VA-API for other streams.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/gallium/frontends/va/context.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/gallium/frontends/va/context.c b/src/gallium/frontends/va/context.c
+index a0f46fa..6a7d7f1 100644
+--- a/src/gallium/frontends/va/context.c
++++ b/src/gallium/frontends/va/context.c
+@@ -299,6 +299,15 @@ vlVaCreateContext(VADriverContextP ctx, VAConfigID config_id, int picture_width,
+       if (picture_width < min_supported_width || picture_height < min_supported_height ||
+           picture_width > max_supported_width || picture_height > max_supported_height)
+          return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
++
++      if (is_decode &&
++          u_reduce_video_profile(config->profile) == PIPE_VIDEO_FORMAT_MPEG4_AVC &&
++          max_supported_width == 2032) {
++         unsigned mb_w = (picture_width + 15) >> 4;
++         if (mb_w == 49 || mb_w == 54 || mb_w == 59 || mb_w == 64 ||
++             mb_w == 113 || mb_w == 118 || mb_w == 123)
++            return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
++      }
+    }
+ 
+    context = CALLOC(1, sizeof(vlVaContext));
+-- 
+2.53.0
+

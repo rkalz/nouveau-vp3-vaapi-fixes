@@ -1,0 +1,156 @@
+From ced6439d3f3757681d9e7c227df7c831ceabc776 Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:10:01 -0600
+Subject: [PATCH 4/9] nouveau/nv98: fix PPP output stride and allow GART spill
+ for linear BOs
+
+1. In nv98_decoder_setup_ppp(), compute stride_out from the backing
+nv50_miptree level pitch (level[0].pitch >> 4) instead of mb(width0).
+NV50 tiled miptrees align pitch to 64-byte tile boundaries, so non-64-
+aligned widths such as 426x240 and 720x480 previously corrupted output.
+
+2. Allow linear VP3 working buffers (bsp_bo, inter_bo, fw_bo,
+bitplane_bo, ref_bo) to spill into NOUVEAU_BO_GART via
+NOUVEAU_BO_VRAM | NOUVEAU_BO_GART while keeping tiled output render
+targets pinned to NOUVEAU_BO_VRAM. On 256 MiB NVAC systems, large
+1080p reference pools plus browser WebRender surfaces otherwise exhaust
+VRAM and cause allocation failures, whereas NV50 GART mappings are
+always linear (memtype 0) and must not hold tiled miptrees.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/gallium/drivers/nouveau/nv50/nv98_video.c     | 10 +++++-----
+ src/gallium/drivers/nouveau/nv50/nv98_video_bsp.c | 10 +++++-----
+ src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c |  4 ++--
+ src/gallium/drivers/nouveau/nv50/nv98_video_vp.c  |  8 ++++----
+ 4 files changed, 16 insertions(+), 16 deletions(-)
+
+diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
+index 2201436..6a1eb53 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
++++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
+@@ -181,10 +181,10 @@ nv98_create_decoder(struct pipe_context *context,
+    dec->base.decode_bitstream = nv98_decoder_decode_bitstream;
+ 
+    for (i = 0; i < NOUVEAU_VP3_VIDEO_QDEPTH && !ret; ++i)
+-      ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM,
++      ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_GART,
+                            0, 1 << 20, NULL, &dec->bsp_bo[i]);
+    if (!ret)
+-      ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM,
++      ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_GART,
+                            0x100, 4 << 20, NULL, &dec->inter_bo[0]);
+    if (!ret)
+       nouveau_bo_ref(dec->inter_bo[0], &dec->inter_bo[1]);
+@@ -215,7 +215,7 @@ nv98_create_decoder(struct pipe_context *context,
+       goto fail;
+    }
+ 
+-   ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM, 0,
++   ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_GART, 0,
+                            0x4000, NULL, &dec->fw_bo);
+    if (ret)
+       goto fail;
+@@ -225,14 +225,14 @@ nv98_create_decoder(struct pipe_context *context,
+       goto fw_fail;
+ 
+    if (codec != 3) {
+-      ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM, 0,
++      ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_GART, 0,
+                            0x400, NULL, &dec->bitplane_bo);
+       if (ret)
+          goto fail;
+    }
+ 
+    dec->ref_stride = mb(templ->width)*16 * (mb_half(templ->height)*32 + nouveau_vp3_video_align(templ->height)/2);
+-   ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM, 0,
++   ret = nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_GART, 0,
+                         dec->ref_stride * (templ->max_references+2) + tmp_size,
+                         NULL, &dec->ref_bo);
+    if (ret)
+diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video_bsp.c b/src/gallium/drivers/nouveau/nv50/nv98_video_bsp.c
+index 2e8bf3b..fd569b2 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv98_video_bsp.c
++++ b/src/gallium/drivers/nouveau/nv50/nv98_video_bsp.c
+@@ -49,12 +49,12 @@ nv98_decoder_bsp(struct nouveau_vp3_decoder *dec, union pipe_desc desc,
+    struct nouveau_bo *bsp_bo = dec->bsp_bo[comm_seq % NOUVEAU_VP3_VIDEO_QDEPTH];
+    struct nouveau_bo *inter_bo = dec->inter_bo[comm_seq & 1];
+    struct nouveau_pushbuf_refn bo_refs[] = {
+-      { bsp_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM },
+-      { inter_bo, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM },
++      { bsp_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
++      { inter_bo, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
+ #if NOUVEAU_VP3_DEBUG_FENCE
+       { dec->fence_bo, NOUVEAU_BO_WR | NOUVEAU_BO_GART },
+ #endif
+-      { dec->bitplane_bo, NOUVEAU_BO_RDWR | NOUVEAU_BO_VRAM },
++      { dec->bitplane_bo, NOUVEAU_BO_RDWR | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
+    };
+    int num_refs = ARRAY_SIZE(bo_refs);
+ 
+@@ -73,7 +73,7 @@ nv98_decoder_bsp(struct nouveau_vp3_decoder *dec, union pipe_desc desc,
+       bsp_size += (1 << 20) - 1;
+       bsp_size &= ~((1 << 20) - 1);
+ 
+-      ret = nouveau_bo_new(dec->client->device, NOUVEAU_BO_VRAM, 0, bsp_size, NULL, &tmp_bo);
++      ret = nouveau_bo_new(dec->client->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_GART, 0, bsp_size, NULL, &tmp_bo);
+       if (ret) {
+          debug_printf("reallocating bsp %u -> %u failed with %i\n",
+                       bsp_bo ? (unsigned)bsp_bo->size : 0, bsp_size, ret);
+@@ -86,7 +86,7 @@ nv98_decoder_bsp(struct nouveau_vp3_decoder *dec, union pipe_desc desc,
+    if (!inter_bo || bsp_bo->size * 4 > inter_bo->size) {
+       struct nouveau_bo *tmp_bo = NULL;
+ 
+-      ret = nouveau_bo_new(dec->client->device, NOUVEAU_BO_VRAM, 0, bsp_bo->size * 4, NULL, &tmp_bo);
++      ret = nouveau_bo_new(dec->client->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_GART, 0, bsp_bo->size * 4, NULL, &tmp_bo);
+       if (ret) {
+          debug_printf("reallocating inter %u -> %u failed with %i\n",
+                       inter_bo ? (unsigned)inter_bo->size : 0, (unsigned)bsp_bo->size * 4, ret);
+diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c b/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
+index 2449963..8c68d5f 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
++++ b/src/gallium/drivers/nouveau/nv50/nv98_video_ppp.c
+@@ -27,7 +27,7 @@ nv98_decoder_setup_ppp(struct nouveau_vp3_decoder *dec, struct nouveau_vp3_video
+    struct nouveau_pushbuf *push = dec->pushbuf[2];
+ 
+    uint32_t stride_in = mb(dec->base.width);
+-   uint32_t stride_out = mb(target->resources[0]->width0);
++   uint32_t stride_out = ((struct nv50_miptree *)target->resources[0])->level[0].pitch >> 4;
+    uint32_t dec_h = mb(dec->base.height);
+    uint32_t dec_w = mb(dec->base.width);
+    uint64_t in_addr;
+@@ -35,7 +35,7 @@ nv98_decoder_setup_ppp(struct nouveau_vp3_decoder *dec, struct nouveau_vp3_video
+    struct nouveau_pushbuf_refn bo_refs[] = {
+       { NULL, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM },
+       { NULL, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM },
+-      { dec->ref_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM },
++      { dec->ref_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
+ #if NOUVEAU_VP3_DEBUG_FENCE
+       { dec->fence_bo, NOUVEAU_BO_WR | NOUVEAU_BO_GART },
+ #endif
+diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video_vp.c b/src/gallium/drivers/nouveau/nv50/nv98_video_vp.c
+index 33f6f75..7ffafb1 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv98_video_vp.c
++++ b/src/gallium/drivers/nouveau/nv50/nv98_video_vp.c
+@@ -79,13 +79,13 @@ nv98_decoder_vp(struct nouveau_vp3_decoder *dec, union pipe_desc desc,
+    struct nouveau_bo *inter_bo = dec->inter_bo[comm_seq & 1];
+    u32 codec_extra = 0;
+    struct nouveau_pushbuf_refn bo_refs[] = {
+-      { inter_bo, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM },
+-      { dec->ref_bo, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM },
+-      { bsp_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM },
++      { inter_bo, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
++      { dec->ref_bo, NOUVEAU_BO_WR | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
++      { bsp_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
+ #if NOUVEAU_VP3_DEBUG_FENCE
+       { dec->fence_bo, NOUVEAU_BO_WR | NOUVEAU_BO_GART },
+ #endif
+-      { dec->fw_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM },
++      { dec->fw_bo, NOUVEAU_BO_RD | NOUVEAU_BO_VRAM | NOUVEAU_BO_GART },
+    };
+    int num_refs = ARRAY_SIZE(bo_refs) - !dec->fw_bo;
+ 
+-- 
+2.53.0
+

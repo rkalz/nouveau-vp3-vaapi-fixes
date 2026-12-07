@@ -1,0 +1,206 @@
+From 3eff4e675f87f364fecc77dd9b616e4b1ddf963e Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:10:01 -0600
+Subject: [PATCH 7/9] frontends/va: weave interlaced surfaces to persistent
+ export buffer
+
+VA-API decoders such as nouveau VP3 allocate interlaced internal video
+buffers that cannot be directly exported as progressive multiplanar
+DMA-BUF surfaces. In addition, browsers behave differently: Firefox calls
+vaExportSurfaceHandle() after vaEndPicture() per frame, while Chromium
+calls vaExportSurfaceHandle() once per surface before vaBeginPicture()
+and caches the resulting DMA-BUF EGLImage/NativePixmap for all frames.
+
+Attach a persistent progressive export_buf to vlVaSurface, set explicit
+DRM_FORMAT_MOD_INVALID before resource_get_handle(), wait on the VPP
+post-processing fence, and synchronize surf->buffer -> surf->export_buf
+in vlVaEndPicture() via vlVaSyncExportBuffer() so both per-frame and
+cached DMA-BUF consumers see complete progressive frames without
+stale-memory or race artifacts.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/gallium/frontends/va/picture.c    |  9 +++
+ src/gallium/frontends/va/surface.c    | 86 +++++++++++++++++++++++++--
+ src/gallium/frontends/va/va_private.h |  4 +-
+ 3 files changed, 94 insertions(+), 5 deletions(-)
+
+diff --git a/src/gallium/frontends/va/picture.c b/src/gallium/frontends/va/picture.c
+index d33e938..6f27496 100644
+--- a/src/gallium/frontends/va/picture.c
++++ b/src/gallium/frontends/va/picture.c
+@@ -439,6 +439,15 @@ vlVaEndPicture(VADriverContextP ctx, VAContextID context_id)
+             }
+          }
+       }
++      if (surf->export_buf) {
++         VAStatus ret = vlVaSyncExportBuffer(drv, surf);
++         if (ret != VA_STATUS_SUCCESS) {
++            mtx_unlock(&drv->mutex);
++            return ret;
++         }
++      } else if (surf->buffer->interlaced) {
++         surf->export_buf_dirty = true;
++      }
+    } else if (context->decoder->entrypoint == PIPE_VIDEO_ENTRYPOINT_ENCODE) {
+       switch (u_reduce_video_profile(context->templat.profile)) {
+       case PIPE_VIDEO_FORMAT_AV1:
+diff --git a/src/gallium/frontends/va/surface.c b/src/gallium/frontends/va/surface.c
+index ade3673..20934d2 100644
+--- a/src/gallium/frontends/va/surface.c
++++ b/src/gallium/frontends/va/surface.c
+@@ -34,6 +34,7 @@
+ #include "util/u_rect.h"
+ #include "util/u_sampler.h"
+ #include "util/u_video.h"
++#include "util/format/u_format.h"
+ #include "util/set.h"
+ #include "util/os_file.h"
+ 
+@@ -103,6 +104,10 @@ vlVaRemoveDpbSurface(vlVaSurface *surf, VASurfaceID id)
+ void
+ vlVaDestroySurface(vlVaDriver *drv, vlVaSurface *surf)
+ {
++   if (surf->export_buf) {
++      surf->export_buf->destroy(surf->export_buf);
++      surf->export_buf = NULL;
++   }
+    if (surf->buffer)
+       surf->buffer->destroy(surf->buffer);
+    if (surf->pipe_fence)
+@@ -1178,6 +1183,58 @@ static uint32_t pipe_format_to_drm_format(enum pipe_format format)
+ #endif
+ 
+ #if VA_CHECK_VERSION(1, 1, 0)
++VAStatus
++vlVaSyncExportBuffer(vlVaDriver *drv, vlVaSurface *surf)
++{
++   struct pipe_screen *screen = drv->pipe->screen;
++   struct pipe_fence_handle *fence = NULL;
++   VAStatus ret;
++
++   if (!surf || !surf->buffer || !surf->export_buf)
++      return VA_STATUS_SUCCESS;
++
++   struct pipe_vpp_desc param = {
++      .base = {
++         .in_fence = surf->fence,
++         .out_pipe_fence = &fence,
++      },
++      .src_region = {
++         .x0 = 0,
++         .y0 = 0,
++         .x1 = surf->templat.width,
++         .y1 = surf->templat.height,
++      },
++      .dst_region = {
++         .x0 = 0,
++         .y0 = 0,
++         .x1 = surf->templat.width,
++         .y1 = surf->templat.height,
++      },
++      .in_color_range = util_format_is_yuv(surf->buffer->buffer_format) ?
++         PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_REDUCED : PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL,
++      .out_color_range = util_format_is_yuv(surf->export_buf->buffer_format) ?
++         PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_REDUCED : PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL,
++      .in_matrix_coefficients = PIPE_VIDEO_VPP_MCF_BT709,
++      .out_matrix_coefficients = PIPE_VIDEO_VPP_MCF_BT709,
++   };
++
++   ret = vlVaPostProc(drv, NULL, surf->buffer, surf->export_buf, &param);
++   if (ret != VA_STATUS_SUCCESS) {
++      if (fence)
++         screen->fence_reference(screen, &fence, NULL);
++      return ret;
++   }
++
++   if (!fence)
++      drv->pipe->flush(drv->pipe, &fence, 0);
++   if (fence) {
++      screen->fence_finish(screen, NULL, fence, OS_TIMEOUT_INFINITE);
++      screen->fence_reference(screen, &fence, NULL);
++   }
++   surf->export_buf_dirty = false;
++   return VA_STATUS_SUCCESS;
++}
++
+ VAStatus
+ vlVaExportSurfaceHandle(VADriverContextP ctx,
+                         VASurfaceID surface_id,
+@@ -1218,12 +1275,32 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+    }
+ 
+    if (surf->buffer->interlaced) {
+-      mtx_unlock(&drv->mutex);
+-      return VA_STATUS_ERROR_INVALID_SURFACE;
++      if (!surf->export_buf) {
++         struct pipe_video_buffer tmp_templ = {
++            .buffer_format = surf->buffer->buffer_format,
++            .width = surf->templat.width,
++            .height = surf->templat.height,
++            .interlaced = false,
++            .bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET | PIPE_BIND_SHARED,
++         };
++         surf->export_buf = vl_video_buffer_create(drv->pipe, &tmp_templ);
++         if (!surf->export_buf) {
++            mtx_unlock(&drv->mutex);
++            return VA_STATUS_ERROR_ALLOCATION_FAILED;
++         }
++      }
++      if (surf->export_buf_dirty) {
++         ret = vlVaSyncExportBuffer(drv, surf);
++         if (ret != VA_STATUS_SUCCESS) {
++            mtx_unlock(&drv->mutex);
++            return ret;
++         }
++      }
++      surfaces = surf->export_buf->get_surfaces(surf->export_buf);
++   } else {
++      surfaces = surf->buffer->get_surfaces(surf->buffer);
+    }
+ 
+-   surfaces = surf->buffer->get_surfaces(surf->buffer);
+-
+    usage = 0;
+    if (flags & VA_EXPORT_SURFACE_WRITE_ONLY)
+       usage |= PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE;
+@@ -1274,6 +1351,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+ 
+       memset(&whandle, 0, sizeof(whandle));
+       whandle.type = WINSYS_HANDLE_TYPE_FD;
++      whandle.modifier = DRM_FORMAT_MOD_INVALID;
+ 
+       if (!screen->resource_get_handle(screen, drv->pipe, resource,
+                                        &whandle, usage)) {
+diff --git a/src/gallium/frontends/va/va_private.h b/src/gallium/frontends/va/va_private.h
+index 00d3071..722347f 100644
+--- a/src/gallium/frontends/va/va_private.h
++++ b/src/gallium/frontends/va/va_private.h
+@@ -430,13 +430,14 @@ typedef struct {
+ } vlVaConfig;
+ 
+ typedef struct vlVaSurface {
+-   struct pipe_video_buffer templat, *buffer;
++   struct pipe_video_buffer templat, *buffer, *export_buf;
+    struct util_dynarray subpics; /* vlVaSubpicture */
+    vlVaContext *ctx;
+    vlVaBuffer *coded_buf;
+    struct pipe_fence_handle *fence; /* pipe_video_codec fence */
+    struct pipe_fence_handle *pipe_fence; /* pipe_context fence */
+    bool is_dpb;
++   bool export_buf_dirty;
+    unsigned int strides[3];
+    unsigned int offsets[3];
+    unsigned int data_size;
+@@ -573,6 +574,7 @@ void vlVaGetReferenceFrame(vlVaDriver *drv, VASurfaceID surface_id, struct pipe_
+ VAStatus vlVaHandleDecBufferType(vlVaDriver *drv, vlVaContext *context, vlVaBuffer *buf);
+ VAStatus vlVaUploadImage(vlVaDriver *drv, vlVaSurface *surf, vlVaBuffer *buf, VAImage *image);
+ void vlVaDestroySurface(vlVaDriver *drv, vlVaSurface *surf);
++VAStatus vlVaSyncExportBuffer(vlVaDriver *drv, vlVaSurface *surf);
+ #undef _U_STUB__
+ 
+ #if !VIDEO_CODEC_MPEG12DEC
+-- 
+2.53.0
+

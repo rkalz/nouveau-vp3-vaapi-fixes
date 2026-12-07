@@ -1,0 +1,46 @@
+From 28ae0ccf89cba61781100f076563988bde6f821b Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 02:10:01 -0600
+Subject: [PATCH 5/9] nouveau/nv98: reject VP3 silicon-broken H.264 macroblock
+ widths
+
+NVIDIA VP3 (Feature Set B) silicon exhibits a hardware H.264 decode
+erratum for macroblock widths 49, 54, 59, 64, 113, 118, and 123 (which
+includes 854x480 / 480p at mb_w=54), producing severely corrupted
+macroblocks.
+
+Reject those unsupported H.264 widths in nv98_create_decoder() on VP3
+chipsets (< 0xa3, 0xaa, 0xac) so callers cleanly fall back to software
+decode instead of rendering corrupted video.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/gallium/drivers/nouveau/nv50/nv98_video.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/gallium/drivers/nouveau/nv50/nv98_video.c b/src/gallium/drivers/nouveau/nv50/nv98_video.c
+index 6a1eb53..eb8b3bd 100644
+--- a/src/gallium/drivers/nouveau/nv50/nv98_video.c
++++ b/src/gallium/drivers/nouveau/nv50/nv98_video.c
+@@ -101,6 +101,17 @@ nv98_create_decoder(struct pipe_context *context,
+       return NULL;
+    }
+ 
++   {
++      const unsigned chipset = screen->device->chipset;
++      const bool vp3 = chipset < 0xa3 || chipset == 0xaa || chipset == 0xac;
++      if (vp3 && u_reduce_video_profile(templ->profile) == PIPE_VIDEO_FORMAT_MPEG4_AVC) {
++         unsigned mb_w = mb(templ->width);
++         if (mb_w == 49 || mb_w == 54 || mb_w == 59 || mb_w == 64 ||
++             mb_w == 113 || mb_w == 118 || mb_w == 123)
++            return NULL;
++      }
++   }
++
+    dec = CALLOC_STRUCT(nouveau_vp3_decoder);
+    if (!dec)
+       return NULL;
+-- 
+2.53.0
+

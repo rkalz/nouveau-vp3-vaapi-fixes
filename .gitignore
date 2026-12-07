@@ -1,0 +1,7 @@
+*.log
+*.png
+*.mp4
+*.tar.xz
+mesa-*/
+build/
+.DS_Store
