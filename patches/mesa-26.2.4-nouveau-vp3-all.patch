@@ -1,3 +1,42 @@
+diff --git a/src/egl/drivers/dri2/platform_x11.c b/src/egl/drivers/dri2/platform_x11.c
+index a31a9d3..aca2ab1 100644
+--- a/src/egl/drivers/dri2/platform_x11.c
++++ b/src/egl/drivers/dri2/platform_x11.c
+@@ -607,7 +607,15 @@ dri2_x11_add_configs_for_visuals(struct dri2_egl_display *dri2_dpy,
+       visuals = xcb_depth_visuals(d.data);
+ 
+       for (int i = 0; i < xcb_depth_visuals_length(d.data); i++) {
+-         if (class_added[visuals[i]._class])
++         bool extra_visual = class_added[visuals[i]._class];
++
++         /* Expose minimal configs for additional 32-bit TrueColor visuals so
++          * X11 clients selecting a depth=0/stencil=0 RGBA visual find a
++          * matching EGL_NATIVE_VISUAL_ID.
++          */
++         if (extra_visual &&
++             (d.data->depth != 32 ||
++              visuals[i]._class != XCB_VISUAL_CLASS_TRUE_COLOR))
+             continue;
+ 
+          class_added[visuals[i]._class] = EGL_TRUE;
+@@ -647,6 +655,17 @@ dri2_x11_add_configs_for_visuals(struct dri2_egl_display *dri2_dpy,
+             int shifts[4];
+             unsigned int sizes[4];
+ 
++            if (extra_visual) {
++               unsigned int depth_size = 0, stencil_size = 0, sample_buffers = 0;
++               driGetConfigAttrib(config, __DRI_ATTRIB_DEPTH_SIZE, &depth_size);
++               driGetConfigAttrib(config, __DRI_ATTRIB_STENCIL_SIZE,
++                                  &stencil_size);
++               driGetConfigAttrib(config, __DRI_ATTRIB_SAMPLE_BUFFERS,
++                                  &sample_buffers);
++               if (depth_size != 0 || stencil_size != 0 || sample_buffers != 0)
++                  continue;
++            }
++
+             dri2_get_shifts_and_sizes(config, shifts, sizes);
+ 
+             if (memcmp(shifts, rgb_shifts, sizeof(rgb_shifts)) != 0 ||
 diff --git a/src/gallium/auxiliary/driver_trace/tr_screen.c b/src/gallium/auxiliary/driver_trace/tr_screen.c
 index 7f41c0d..b3c9c64 100644
 --- a/src/gallium/auxiliary/driver_trace/tr_screen.c
@@ -405,14 +444,15 @@ index a0f46fa..050bc1e 100644
  
     context = CALLOC(1, sizeof(vlVaContext));
 diff --git a/src/gallium/frontends/va/picture.c b/src/gallium/frontends/va/picture.c
-index d33e938..6f27496 100644
+index d33e938..68eab29 100644
 --- a/src/gallium/frontends/va/picture.c
 +++ b/src/gallium/frontends/va/picture.c
-@@ -439,6 +439,15 @@ vlVaEndPicture(VADriverContextP ctx, VAContextID context_id)
+@@ -439,6 +439,16 @@ vlVaEndPicture(VADriverContextP ctx, VAContextID context_id)
              }
           }
        }
-+      if (surf->export_buf) {
++      surf->has_decoded = true;
++      if (surf->export_buf && surf->cached_export) {
 +         VAStatus ret = vlVaSyncExportBuffer(drv, surf);
 +         if (ret != VA_STATUS_SUCCESS) {
 +            mtx_unlock(&drv->mutex);
@@ -425,7 +465,7 @@ index d33e938..6f27496 100644
        switch (u_reduce_video_profile(context->templat.profile)) {
        case PIPE_VIDEO_FORMAT_AV1:
 diff --git a/src/gallium/frontends/va/surface.c b/src/gallium/frontends/va/surface.c
-index ade3673..43e1563 100644
+index ade3673..6fe5a67 100644
 --- a/src/gallium/frontends/va/surface.c
 +++ b/src/gallium/frontends/va/surface.c
 @@ -34,6 +34,7 @@
@@ -506,7 +546,7 @@ index ade3673..43e1563 100644
  VAStatus
  vlVaExportSurfaceHandle(VADriverContextP ctx,
                          VASurfaceID surface_id,
-@@ -1218,12 +1275,32 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1218,12 +1275,35 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
     }
  
     if (surf->buffer->interlaced) {
@@ -525,8 +565,11 @@ index ade3673..43e1563 100644
 +            mtx_unlock(&drv->mutex);
 +            return VA_STATUS_ERROR_ALLOCATION_FAILED;
 +         }
++         if (!surf->has_decoded)
++            surf->cached_export = true;
 +      }
 +      if (surf->export_buf_dirty) {
++         surf->cached_export = false;
 +         ret = vlVaSyncExportBuffer(drv, surf);
 +         if (ret != VA_STATUS_SUCCESS) {
 +            mtx_unlock(&drv->mutex);
@@ -543,7 +586,7 @@ index ade3673..43e1563 100644
     usage = 0;
     if (flags & VA_EXPORT_SURFACE_WRITE_ONLY)
        usage |= PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE;
-@@ -1274,6 +1351,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1274,6 +1354,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
  
        memset(&whandle, 0, sizeof(whandle));
        whandle.type = WINSYS_HANDLE_TYPE_FD;
@@ -552,10 +595,10 @@ index ade3673..43e1563 100644
        if (!screen->resource_get_handle(screen, drv->pipe, resource,
                                         &whandle, usage)) {
 diff --git a/src/gallium/frontends/va/va_private.h b/src/gallium/frontends/va/va_private.h
-index 00d3071..722347f 100644
+index 00d3071..d83a646 100644
 --- a/src/gallium/frontends/va/va_private.h
 +++ b/src/gallium/frontends/va/va_private.h
-@@ -430,13 +430,14 @@ typedef struct {
+@@ -430,13 +430,16 @@ typedef struct {
  } vlVaConfig;
  
  typedef struct vlVaSurface {
@@ -568,10 +611,12 @@ index 00d3071..722347f 100644
     struct pipe_fence_handle *pipe_fence; /* pipe_context fence */
     bool is_dpb;
 +   bool export_buf_dirty;
++   bool has_decoded;
++   bool cached_export;
     unsigned int strides[3];
     unsigned int offsets[3];
     unsigned int data_size;
-@@ -573,6 +574,7 @@ void vlVaGetReferenceFrame(vlVaDriver *drv, VASurfaceID surface_id, struct pipe_
+@@ -573,6 +576,7 @@ void vlVaGetReferenceFrame(vlVaDriver *drv, VASurfaceID surface_id, struct pipe_
  VAStatus vlVaHandleDecBufferType(vlVaDriver *drv, vlVaContext *context, vlVaBuffer *buf);
  VAStatus vlVaUploadImage(vlVaDriver *drv, vlVaSurface *surf, vlVaBuffer *buf, VAImage *image);
  void vlVaDestroySurface(vlVaDriver *drv, vlVaSurface *surf);

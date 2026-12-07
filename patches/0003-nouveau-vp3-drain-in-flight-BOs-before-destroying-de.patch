@@ -1,7 +1,7 @@
-From e4ad473e595af01ac5d1169620f1eb9a438dde5a Mon Sep 17 00:00:00 2001
+From e0b6972615764c01f39c48f2e38225339412482f Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 03/10] nouveau/vp3: drain in-flight BOs before destroying
+Subject: [PATCH 03/11] nouveau/vp3: drain in-flight BOs before destroying
  decoder engines
 
 nouveau_vp3_decoder_destroy() previously unreferenced decoder BOs and

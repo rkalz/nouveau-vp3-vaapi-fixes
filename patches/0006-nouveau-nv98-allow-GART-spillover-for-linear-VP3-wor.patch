@@ -1,7 +1,7 @@
-From ff7c834a3b6a2e6c8b9f1e162816558fdcf536a5 Mon Sep 17 00:00:00 2001
+From 5fe1e1f0a79f4e7ba02ba2466ffdc8e1c076b657 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 06/10] nouveau/nv98: allow GART spillover for linear VP3
+Subject: [PATCH 06/11] nouveau/nv98: allow GART spillover for linear VP3
  working BOs
 
 Allow linear VP3 working buffers (bsp_bo, inter_bo, fw_bo, bitplane_bo,

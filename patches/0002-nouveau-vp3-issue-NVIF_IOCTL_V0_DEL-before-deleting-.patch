@@ -1,7 +1,7 @@
-From 8847822c550e1bdc36ebd6fe79b0a9102f9c6eac Mon Sep 17 00:00:00 2001
+From 10724bc60e9f5e2919e86115fffe47a321f54029 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:56 -0600
-Subject: [PATCH 02/10] nouveau/vp3: issue NVIF_IOCTL_V0_DEL before deleting
+Subject: [PATCH 02/11] nouveau/vp3: issue NVIF_IOCTL_V0_DEL before deleting
  engine objects
 
 On Linux 7.0 kernels, nouveau_abi16 does not clear stale engine objects

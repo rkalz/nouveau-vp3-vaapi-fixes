@@ -50,28 +50,27 @@ This document records the kernel/Mesa debugging, root causes, dead ends, and ver
   - Patch `0007`: Added an optional `pipe_screen::is_video_size_supported()` callback (plus `driver_trace` forwarding) and queried it from `vlVaCreateContext()` so `frontends/va` stays completely driver-agnostic while returning `VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED`.
   - Patch `0008`: Centralized the VP3 chipset check (`chipset < 0xa3 || chipset == 0xaa || chipset == 0xac`) and NVIDIA erratum width list (`mb_w ∈ {49, 54, 59, 64, 113, 118, 123, 128}`) in `nouveau_vp3_screen_video_size_supported()`, wired in `nv50_screen.c` and shared as defense in depth with `nv98_create_decoder()`. Callers gracefully fall back to software decode for `480p` and immediately re-engage VA-API for `720p`/`1080p`.
 
-### 6. Missing `whandle->size` / Modifier + Interlaced-to-Progressive DMA-BUF Export Race
-- **Symptom:**
+### 6. Missing `whandle->size` / Modifier, Interlaced-to-Progressive Export Race & Firefox `720p60` `vlVaEndPicture()` Stall
+- **Symptom 1 (Export / Race / Cached DMA-BUF):**
   - `nouveau_screen_bo_get_handle()` left `whandle->size` unset (`0`) and `whandle->modifier` untouched (meaning zero-initialized `whandle` appeared as `DRM_FORMAT_MOD_LINEAR`), causing downstream DMA-BUF consumers (`vaExportSurfaceHandle` / GBM) to reject or mis-size handles.
   - VP3 decodes into interlaced internal buffers (`templat.interlaced = true`), which upstream `vlVaExportSurfaceHandle()` rejected (`VA_STATUS_ERROR_INVALID_SURFACE`) or, when woven without a fence wait, raced with DMA-BUF readback.
+- **Symptom 2 (Firefox `720p60` `NS_ERROR_DOM_MEDIA_FATAL_ERR` Regression):**
+  - Calling `vlVaSyncExportBuffer()` (which waits via `screen->fence_finish(..., OS_TIMEOUT_INFINITE)`) unconditionally inside `vlVaEndPicture()` whenever `surf->export_buf != NULL` caused recycled surfaces in **per-frame-export** callers like Firefox to stall synchronously on decode completion inside `vaEndPicture()`.
+  - On `720p60` (`16.67 ms` frame budget), Firefox's `MOZ_LOG=FFmpegVideo:5` recorded per-frame decode time jumping from `< 1 ms` to `15–27 ms` (`slow decode: failed to decode in time (decoded late 16)`), triggering `HW decoding is slow, switching back to SW decode` mid-stream and aborting with `NS_ERROR_DOM_MEDIA_FATAL_ERR (0x806e0005)`.
 - **Consumer Lifecycle Difference (`LIBVA_TRACE`):**
-  - Some callers (e.g. Firefox) decode a frame (`vaBeginPicture` -> `vaRenderPicture` -> `vaEndPicture`) and *then* call `vaExportSurfaceHandle()`.
-  - Other callers (e.g. Chromium) export and cache each `VASurface`'s DMA-BUF handle once *before* the first `vaBeginPicture()` and reuse the cached `EGLImage` across all frames.
+  - **Per-frame export (Firefox):** decodes a frame (`vaBeginPicture` -> `vaRenderPicture` -> `vaEndPicture`) and *then* calls `vaExportSurfaceHandle()`.
+  - **Cached export (Chromium):** exports and caches each `VASurface`'s DMA-BUF handle once *before* the first `vaBeginPicture()` and reuses the cached `EGLImage` across all frames.
 - **Fix (Patches `0001` & `0009`):**
   - Patch `0001`: Populate `whandle->size = bo->size` and initialize `whandle->modifier = DRM_FORMAT_MOD_INVALID` in `nouveau_screen_bo_get_handle()` (`nvc0` overwrites `whandle->modifier` afterward).
-  - Patch `0009`: Attach a persistent `export_buf` (`interlaced = false`, freed in `vlVaDestroySurface()`) to `vlVaSurface`, set `whandle.modifier = DRM_FORMAT_MOD_INVALID`, weave `surf->buffer -> surf->export_buf` via `vlVaSyncExportBuffer()` (using `PIPE_VIDEO_VPP_MCF_UNSPECIFIED` matrix coefficients and `.out_pipe_fence` + `fence_finish`), and re-sync `surf->export_buf` at the end of `vlVaEndPicture()`.
+  - Patch `0009`: Attach a persistent `export_buf` (`interlaced = false`, freed in `vlVaDestroySurface()`) to `vlVaSurface`, set `whandle.modifier = DRM_FORMAT_MOD_INVALID`, weave `surf->buffer -> surf->export_buf` via `vlVaSyncExportBuffer()` (using `PIPE_VIDEO_VPP_MCF_UNSPECIFIED` and `.out_pipe_fence` + `fence_finish`), and track `surf->has_decoded` / `surf->cached_export` so **only** cached-export surfaces eagerly re-sync inside `vlVaEndPicture()` while per-frame-export surfaces mark `export_buf_dirty = true`, stay pipelined inside `vaEndPicture()`, and weave in `vlVaExportSurfaceHandle()`. In Firefox `720p60` verification, this cut average frame decode time from `15–27 ms` down to `0.32–0.79 ms` with zero fatal decode errors.
 
 ### 7. `gbm_dri` Rejection of Planar DMA-BUF Fourccs (`DRM_FORMAT_NV12`)
 - **Symptom:** `gbm_dri_is_format_supported()` and `gbm_dri_get_format_modifier_plane_count()` returned unsupported/`-1` early for planar YUV formats such as `DRM_FORMAT_NV12` because `gbm_format_to_pipe_format(DRM_FORMAT_NV12)` returns `0`, even though `dri_query_dma_buf_modifiers()`, `dri2_query_dma_buf_format_modifier_attribs()`, and `gbm_dri_bo_import(GBM_BO_IMPORT_FD_MODIFIER)` already support planar YUV DMA-BUFs.
 - **Fix (Patch `0010`):** When `dri->has_dmabuf_import` is true, restrict the `gbm_format_to_pipe_format()` check in `gbm_dri_is_format_supported()` to `GBM_BO_USE_RENDERING | GBM_BO_USE_CURSOR` (plus the non-dmabuf fallback) and let DMA-BUF format/modifier plane-count queries delegate directly to the DRI screen.
 
----
-
-## Intentionally Omitted Downstream Workaround
-
-- **Chromium X11 ANGLE `GL-EGL` Visual Mismatch (`platform_x11.c`, visual `0x387` vs `0x77`):**
-  - During experimentation with Chrome `158` on X11, `--use-angle=gl` (GLX) lacked `EGL_EXT_image_dma_buf_import`, while `--use-angle=gl-egl` failed with `No suitable EGL configs found for initialization.` because Chrome's X11 window chose 32-bit TrueColor visual `0x387` (`depth=0, stencil=0`), whereas Mesa's `dri2_x11_add_configs_for_visuals()` intentionally skips extra visuals per class after the first (`0x77`).
-  - While exposing minimal `(depth_size == 0, stencil_size == 0, sample_buffers == 0)` configs for extra 32-bit TrueColor visuals fixed Chrome 158 locally, this patch is **intentionally omitted** from the repository to keep the Mesa series browser-agnostic — especially since all CPUs pairable with VP3/C79 silicon (`SSE4.1` max) are past modern Chromium's supported CPU baseline.
+### 8. Chromium on X11: ANGLE `GL-EGL` Visual Mismatch (`0x387` vs `0x77`, Mesa-Side Workaround)
+- **Symptom:** Under Chrome's default GLX ANGLE backend (`--use-gl=angle --use-angle=gl`), `EGL_EXT_image_dma_buf_import` is not exposed, so `VideoDecoderPipeline` drops VA-API. Switching to `--use-angle=gl-egl` exposes `EGL_EXT_image_dma_buf_import`, but fails with `No suitable EGL configs found for initialization.` because Chrome's X11 window selects 32-bit TrueColor visual `0x387` (`depth=0, stencil=0`), whereas `dri2_x11_add_configs_for_visuals()` (`src/egl/drivers/dri2/platform_x11.c`) skipped every visual after the first (`0x77`).
+- **Fix (Patch `0011`, downstream browser-compat workaround):** Expose minimal (`depth_size == 0 && stencil_size == 0 && sample_buffers == 0`) configs for additional 32-bit TrueColor X11 visuals beyond the first, activating `ANGLE_OPENGL_EGL` hardware compositing and zero-copy DMA-BUF video import without modifying Chromium itself.
 
 ---
 
@@ -80,6 +79,6 @@ This document records the kernel/Mesa debugging, root causes, dead ends, and ver
   1. Exporting linear GBM BOs clashed with NV50 unnormalized texture coordinates in Firefox WebRender glyphs, corrupting browser UI text.
   2. Calling `gbm_create_device` on Mesa's DRM fd aliased DRM handles and leaked VRAM.
   Isolating the patched upstream Mesa build under `/opt/mesa-nouveau` keeps system Mesa and Xorg untouched while giving browsers clean native tiled textures and full VA-API/EGL/GBM interop.
-- **Snap Packages (Incompatible with `/opt/mesa-nouveau` Override):** Snap-confined browsers strip `LD_LIBRARY_PATH` and `LIBVA_DRIVERS_PATH`. Use native `.deb` Firefox (`firefox`) with `/usr/local/bin/firefox`.
-- **CPU Baseline:** Systems with NVIDIA VP3 / C79 GPUs top out around `SSE4.1` (e.g. Core 2 Duo E8400, no `SSE4.2` / `AVX`), which puts them outside modern Chromium's supported x86-64 CPU baseline.
-- **VP3 Silicon Throughput Ceiling:** Standalone `ffmpeg` benchmarks show VP3 H.264 decode maxes out around `71.5–83 fps` at `720p` and `35.3–39 fps` at `1080p`. Consequently, `1080p60` saturates the VP3 engine (`80–99% DEC`) and intentionally drops excess frames without corruption or hangs.
+- **Snap Packages (Incompatible with `/opt/mesa-nouveau` Override):** Snap-confined browsers strip `LD_LIBRARY_PATH` and `LIBVA_DRIVERS_PATH`. Use native `.deb` packages (`firefox`, `google-chrome-stable`) with `/usr/local/bin/*` wrappers.
+- **CPU Baseline:** The Core 2 Duo E8400 tops out at `SSE4.1` (no `SSE4.2` / `AVX`). Google Chrome Stable `158.0.8127.107` (`.deb`) still runs on `SSE4.1` without `SIGILL`.
+- **VP3 Silicon Throughput Ceiling:** Standalone `ffmpeg` benchmarks show VP3 H.264 decode maxes out around `85–87 fps` at `720p` and `39–40 fps` at `1080p`. Consequently, `1080p60` saturates the VP3 engine and intentionally drops excess presentation frames in browsers without corruption or hangs.

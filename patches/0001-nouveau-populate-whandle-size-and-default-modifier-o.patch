@@ -1,7 +1,7 @@
-From 600b424dcf41c9822c997851b986f140919ff285 Mon Sep 17 00:00:00 2001
+From b17ee3438263e1e217e0564c999e2ffd4a563f25 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:56 -0600
-Subject: [PATCH 01/10] nouveau: populate whandle->size and default modifier on
+Subject: [PATCH 01/11] nouveau: populate whandle->size and default modifier on
  BO export
 
 Populate whandle->size from bo->size and initialize whandle->modifier to

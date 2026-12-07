@@ -1,0 +1,11 @@
+#!/bin/sh
+export LD_LIBRARY_PATH="/opt/mesa-nouveau/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LIBGL_DRIVERS_PATH="/opt/mesa-nouveau/lib/x86_64-linux-gnu/dri"
+export LIBVA_DRIVERS_PATH="/opt/mesa-nouveau/lib/x86_64-linux-gnu/dri"
+export GBM_BACKENDS_PATH="/opt/mesa-nouveau/lib/x86_64-linux-gnu/gbm"
+exec /usr/bin/google-chrome-stable \
+  --ignore-gpu-blocklist \
+  --use-gl=angle \
+  --use-angle=gl-egl \
+  --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks,VaapiOnNvidiaGPUs \
+  "$@"

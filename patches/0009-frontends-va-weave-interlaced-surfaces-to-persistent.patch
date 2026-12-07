@@ -1,40 +1,46 @@
-From 4205d1baa7c0091d050020622193142fe5dc2d34 Mon Sep 17 00:00:00 2001
+From 4a2781917eec8d513e286270ca14e5e82641bd31 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
-Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 09/10] frontends/va: weave interlaced surfaces to persistent
+Date: Mon, 7 Dec 2026 03:09:53 -0600
+Subject: [PATCH 09/11] frontends/va: weave interlaced surfaces to persistent
  export buffer
 
 VA-API decoders such as nouveau VP3 allocate interlaced internal video
 buffers that cannot be directly exported as progressive multiplanar
-DMA-BUF surfaces. Consumers also use two export lifecycles: calling
-vaExportSurfaceHandle() after each vaEndPicture(), or exporting and
-caching a surface's DMA-BUF handle once before the first vaBeginPicture()
-and reusing it across decoded frames.
+DMA-BUF surfaces. Consumers use two distinct export lifecycles:
+
+1. Per-frame export (e.g. Firefox), calling vaExportSurfaceHandle()
+   after vaEndPicture() whenever a decoded frame is ready.
+2. Cached export (e.g. Chromium), calling vaExportSurfaceHandle() once
+   per surface before the first vaBeginPicture() and caching the
+   resulting DMA-BUF EGLImage/NativePixmap across all subsequent frames.
 
 Attach a persistent progressive export_buf to vlVaSurface, initialize
-whandle.modifier = DRM_FORMAT_MOD_INVALID before resource_get_handle(),
-wait on the VPP weave fence, and re-sync surf->buffer -> surf->export_buf
-in vlVaEndPicture() via vlVaSyncExportBuffer() using unspecified
-matrix coefficients so both export patterns receive complete progressive
-frames without stale data or race artifacts.
+whandle.modifier = DRM_FORMAT_MOD_INVALID, wait on the VPP weave fence,
+and use PIPE_VIDEO_VPP_MCF_UNSPECIFIED matrix coefficients. Track
+has_decoded and cached_export so only cached-export surfaces re-sync
+eagerly inside vlVaEndPicture(); per-frame-export consumers stay
+pipelined in vlVaEndPicture() without stalling the decode budget (fixing
+720p60/1080p60 slow-decode fallback in Firefox) and weave lazily in
+vlVaExportSurfaceHandle().
 
 Signed-off-by: Rofael Aleezada <me@rofael.com>
 Assisted-by: Antigravity
 ---
- src/gallium/frontends/va/picture.c    |  9 +++
- src/gallium/frontends/va/surface.c    | 86 +++++++++++++++++++++++++--
- src/gallium/frontends/va/va_private.h |  4 +-
- 3 files changed, 94 insertions(+), 5 deletions(-)
+ src/gallium/frontends/va/picture.c    | 10 +++
+ src/gallium/frontends/va/surface.c    | 89 +++++++++++++++++++++++++--
+ src/gallium/frontends/va/va_private.h |  6 +-
+ 3 files changed, 100 insertions(+), 5 deletions(-)
 
 diff --git a/src/gallium/frontends/va/picture.c b/src/gallium/frontends/va/picture.c
-index d33e938..6f27496 100644
+index d33e938..68eab29 100644
 --- a/src/gallium/frontends/va/picture.c
 +++ b/src/gallium/frontends/va/picture.c
-@@ -439,6 +439,15 @@ vlVaEndPicture(VADriverContextP ctx, VAContextID context_id)
+@@ -439,6 +439,16 @@ vlVaEndPicture(VADriverContextP ctx, VAContextID context_id)
              }
           }
        }
-+      if (surf->export_buf) {
++      surf->has_decoded = true;
++      if (surf->export_buf && surf->cached_export) {
 +         VAStatus ret = vlVaSyncExportBuffer(drv, surf);
 +         if (ret != VA_STATUS_SUCCESS) {
 +            mtx_unlock(&drv->mutex);
@@ -47,7 +53,7 @@ index d33e938..6f27496 100644
        switch (u_reduce_video_profile(context->templat.profile)) {
        case PIPE_VIDEO_FORMAT_AV1:
 diff --git a/src/gallium/frontends/va/surface.c b/src/gallium/frontends/va/surface.c
-index ade3673..43e1563 100644
+index ade3673..6fe5a67 100644
 --- a/src/gallium/frontends/va/surface.c
 +++ b/src/gallium/frontends/va/surface.c
 @@ -34,6 +34,7 @@
@@ -128,7 +134,7 @@ index ade3673..43e1563 100644
  VAStatus
  vlVaExportSurfaceHandle(VADriverContextP ctx,
                          VASurfaceID surface_id,
-@@ -1218,12 +1275,32 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1218,12 +1275,35 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
     }
  
     if (surf->buffer->interlaced) {
@@ -147,8 +153,11 @@ index ade3673..43e1563 100644
 +            mtx_unlock(&drv->mutex);
 +            return VA_STATUS_ERROR_ALLOCATION_FAILED;
 +         }
++         if (!surf->has_decoded)
++            surf->cached_export = true;
 +      }
 +      if (surf->export_buf_dirty) {
++         surf->cached_export = false;
 +         ret = vlVaSyncExportBuffer(drv, surf);
 +         if (ret != VA_STATUS_SUCCESS) {
 +            mtx_unlock(&drv->mutex);
@@ -165,7 +174,7 @@ index ade3673..43e1563 100644
     usage = 0;
     if (flags & VA_EXPORT_SURFACE_WRITE_ONLY)
        usage |= PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE;
-@@ -1274,6 +1351,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
+@@ -1274,6 +1354,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
  
        memset(&whandle, 0, sizeof(whandle));
        whandle.type = WINSYS_HANDLE_TYPE_FD;
@@ -174,10 +183,10 @@ index ade3673..43e1563 100644
        if (!screen->resource_get_handle(screen, drv->pipe, resource,
                                         &whandle, usage)) {
 diff --git a/src/gallium/frontends/va/va_private.h b/src/gallium/frontends/va/va_private.h
-index 00d3071..722347f 100644
+index 00d3071..d83a646 100644
 --- a/src/gallium/frontends/va/va_private.h
 +++ b/src/gallium/frontends/va/va_private.h
-@@ -430,13 +430,14 @@ typedef struct {
+@@ -430,13 +430,16 @@ typedef struct {
  } vlVaConfig;
  
  typedef struct vlVaSurface {
@@ -190,10 +199,12 @@ index 00d3071..722347f 100644
     struct pipe_fence_handle *pipe_fence; /* pipe_context fence */
     bool is_dpb;
 +   bool export_buf_dirty;
++   bool has_decoded;
++   bool cached_export;
     unsigned int strides[3];
     unsigned int offsets[3];
     unsigned int data_size;
-@@ -573,6 +574,7 @@ void vlVaGetReferenceFrame(vlVaDriver *drv, VASurfaceID surface_id, struct pipe_
+@@ -573,6 +576,7 @@ void vlVaGetReferenceFrame(vlVaDriver *drv, VASurfaceID surface_id, struct pipe_
  VAStatus vlVaHandleDecBufferType(vlVaDriver *drv, vlVaContext *context, vlVaBuffer *buf);
  VAStatus vlVaUploadImage(vlVaDriver *drv, vlVaSurface *surf, vlVaBuffer *buf, VAImage *image);
  void vlVaDestroySurface(vlVaDriver *drv, vlVaSurface *surf);

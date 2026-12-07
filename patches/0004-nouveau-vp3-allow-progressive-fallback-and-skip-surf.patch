@@ -1,7 +1,7 @@
-From e38951fc7712987042849bcdd3ea2e4406fe6588 Mon Sep 17 00:00:00 2001
+From 6feb2ca2f7abeca8719ed5dbf3735d708a357aef Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 04/10] nouveau/vp3: allow progressive fallback and skip
+Subject: [PATCH 04/11] nouveau/vp3: allow progressive fallback and skip
  surface clear
 
 Allow nouveau_vp3_video_buffer_create() to fall back cleanly to

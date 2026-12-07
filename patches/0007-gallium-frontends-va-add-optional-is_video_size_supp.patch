@@ -1,7 +1,7 @@
-From df76e53fe28c58bad69ed5f9253510f7b9fa4dbf Mon Sep 17 00:00:00 2001
+From c4160aefc466ccf7de0603df2693e6ea03621c94 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 07/10] gallium,frontends/va: add optional
+Subject: [PATCH 07/11] gallium,frontends/va: add optional
  is_video_size_supported() hook
 
 Add an optional pipe_screen::is_video_size_supported() callback (and

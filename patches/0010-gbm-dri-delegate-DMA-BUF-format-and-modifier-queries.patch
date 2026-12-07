@@ -1,7 +1,7 @@
-From bd021be144694eb1738b717f05a39c43f0013d89 Mon Sep 17 00:00:00 2001
+From 5c044718259aa2c6706cef27f676831a974f78c6 Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 10/10] gbm/dri: delegate DMA-BUF format and modifier queries
+Subject: [PATCH 10/11] gbm/dri: delegate DMA-BUF format and modifier queries
  to DRI screen
 
 gbm_dri_is_format_supported() and gbm_dri_get_format_modifier_plane_count()

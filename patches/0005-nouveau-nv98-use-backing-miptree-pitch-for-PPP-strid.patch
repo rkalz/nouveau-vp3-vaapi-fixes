@@ -1,7 +1,7 @@
-From 79c352b0f96f35ba6ff4a0fd25712b4a63ff6466 Mon Sep 17 00:00:00 2001
+From 0289e8a490f09221d8b3b2307dfe6cf8bf5e945a Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 05/10] nouveau/nv98: use backing miptree pitch for PPP
+Subject: [PATCH 05/11] nouveau/nv98: use backing miptree pitch for PPP
  stride_out
 
 nv98_decoder_setup_ppp() computed stride_out from mb(width0) (macroblock

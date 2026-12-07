@@ -1,7 +1,7 @@
-From 51408b46a8e967f792ee15a7276ca5c4f19feae4 Mon Sep 17 00:00:00 2001
+From eb7fbf8e19a6c1a212b6dc42eb901ea7ec2de67e Mon Sep 17 00:00:00 2001
 From: Rofael Aleezada <me@rofael.com>
 Date: Mon, 7 Dec 2026 02:38:57 -0600
-Subject: [PATCH 08/10] nouveau/vp3: reject VP3 Feature Set B H.264 erratum
+Subject: [PATCH 08/11] nouveau/vp3: reject VP3 Feature Set B H.264 erratum
  widths
 
 NVIDIA VP3 (Feature Set B) silicon exhibits a hardware H.264 decode

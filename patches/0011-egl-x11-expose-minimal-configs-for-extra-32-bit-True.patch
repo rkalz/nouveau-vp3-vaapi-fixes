@@ -1,0 +1,67 @@
+From 35721d003bfa0edf691032e4852a75fed68dfb2e Mon Sep 17 00:00:00 2001
+From: Rofael Aleezada <me@rofael.com>
+Date: Mon, 7 Dec 2026 03:09:53 -0600
+Subject: [PATCH 11/11] egl/x11: expose minimal configs for extra 32-bit
+ TrueColor visuals
+
+dri2_x11_add_configs_for_visuals() previously added EGL configs only for
+the first X11 visual of each class (e.g. visual 0x77 for depth 32,
+leaving 0x386..0x394 without EGL configs). X11 clients picking a
+depth=0/stencil=0 32-bit TrueColor visual (such as Chromium under ANGLE
+GL-EGL picking 0x387) fail EGL surface initialization because no
+EGLConfig matches their EGL_NATIVE_VISUAL_ID.
+
+For additional 32-bit TrueColor visuals, add minimal matching configs
+(depth_size == 0, stencil_size == 0, sample_buffers == 0) instead of
+skipping them, keeping EGL config count compact while enabling ANGLE
+GL-EGL compositing and zero-copy DMA-BUF video import without modifying
+the browser.
+
+Signed-off-by: Rofael Aleezada <me@rofael.com>
+Assisted-by: Antigravity
+---
+ src/egl/drivers/dri2/platform_x11.c | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/src/egl/drivers/dri2/platform_x11.c b/src/egl/drivers/dri2/platform_x11.c
+index a31a9d3..aca2ab1 100644
+--- a/src/egl/drivers/dri2/platform_x11.c
++++ b/src/egl/drivers/dri2/platform_x11.c
+@@ -607,7 +607,15 @@ dri2_x11_add_configs_for_visuals(struct dri2_egl_display *dri2_dpy,
+       visuals = xcb_depth_visuals(d.data);
+ 
+       for (int i = 0; i < xcb_depth_visuals_length(d.data); i++) {
+-         if (class_added[visuals[i]._class])
++         bool extra_visual = class_added[visuals[i]._class];
++
++         /* Expose minimal configs for additional 32-bit TrueColor visuals so
++          * X11 clients selecting a depth=0/stencil=0 RGBA visual find a
++          * matching EGL_NATIVE_VISUAL_ID.
++          */
++         if (extra_visual &&
++             (d.data->depth != 32 ||
++              visuals[i]._class != XCB_VISUAL_CLASS_TRUE_COLOR))
+             continue;
+ 
+          class_added[visuals[i]._class] = EGL_TRUE;
+@@ -647,6 +655,17 @@ dri2_x11_add_configs_for_visuals(struct dri2_egl_display *dri2_dpy,
+             int shifts[4];
+             unsigned int sizes[4];
+ 
++            if (extra_visual) {
++               unsigned int depth_size = 0, stencil_size = 0, sample_buffers = 0;
++               driGetConfigAttrib(config, __DRI_ATTRIB_DEPTH_SIZE, &depth_size);
++               driGetConfigAttrib(config, __DRI_ATTRIB_STENCIL_SIZE,
++                                  &stencil_size);
++               driGetConfigAttrib(config, __DRI_ATTRIB_SAMPLE_BUFFERS,
++                                  &sample_buffers);
++               if (depth_size != 0 || stencil_size != 0 || sample_buffers != 0)
++                  continue;
++            }
++
+             dri2_get_shifts_and_sizes(config, shifts, sizes);
+ 
+             if (memcmp(shifts, rgb_shifts, sizeof(rgb_shifts)) != 0 ||
+-- 
+2.53.0
+
