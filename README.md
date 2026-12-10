@@ -2,7 +2,9 @@
 
 Upstream-style **Mesa 26.2.4** patch series (`nouveau`, Gallium screen caps, Gallium VA, GBM DRI, and X11 EGL), isolated `/opt/mesa-nouveau` build scripts, and browser wrappers enabling stable, artifact-free **zero-copy hardware H.264 VA-API decoding** in **Firefox** and **Google Chrome** on legacy NVIDIA Tesla (`nv50` / VP3) GPUs running the open-source `nouveau` driver.
 
-Tested on a **2009 Dell Studio One 1909** (**NVIDIA C79 / NVAC GeForce 9300/9400M**, PCI `10de:0860`, **251.91 MiB VRAM**, **Core 2 Duo E8400** [`SSE4.1`]), **Ubuntu 26.04 (Linux 7.0)**, **Mesa 26.2.4**, **Firefox**, and **Google Chrome 158.0.8127.107**.
+Tested on a **2009 Dell Studio One 1909** (**NVIDIA C79 / NVAC GeForce 9300/9400M**, PCI `10de:0860`, **251.91 MiB VRAM** for the original debugging and the YouTube ladder results below, later re-checked at **512 MiB VRAM**, **Core 2 Duo E8400** [`SSE4.1`]), **Ubuntu 26.04 (Linux 7.0)**, **Mesa 26.2.4**, **Firefox**, and **Google Chrome 158.0.8127.107**.
+
+> **512 MiB re-check:** Raising the BIOS carveout from 256 MiB to 512 MiB did not change throughput. `verify-vp3-vaapi.sh` still passes all 8 modes (`1080p60` at 39 fps, `1080p30` at 40 fps), and a Firefox synthetic 1080p60 H.264 clip stayed on VA-API with no slow-decode fallback (`DEC %` avg 83%, max 95%). The VP3 engine, not VRAM, limits 1080p60.
 
 Paired with [`nouveau-nvml-btop`](https://github.com/rkalz/nouveau-nvml-btop) for real-time VP3 `DEC %`, `GPU %`, clock, and VRAM telemetry during playback.
 

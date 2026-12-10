@@ -9,7 +9,7 @@ This document records the kernel/Mesa debugging, root causes, dead ends, and ver
 | Machine | 2009 Dell Studio One 1909 All-in-One |
 | CPU | Intel Core 2 Duo E8400 (`SSE4.1` max; no `SSE4.2`, no `POPCNT`, no `AVX`) |
 | GPU | NVIDIA C79 / NVAC (`10de:0860`), Tesla (`nv50`), PureVideo HD VP3 (Feature Set B) |
-| VRAM | **251.91 MiB** BIOS carveout |
+| VRAM | **251.91 MiB** BIOS carveout during the original investigation; later raised to **512 MiB** (`nouveau`: `VRAM: 512 MiB`, Mesa: `507 MB` dedicated). The 512 MiB re-check showed no change in VP3 throughput (`1080p60` still 39 fps in `verify-vp3-vaapi.sh`), so the VRAM-exhaustion and GART-spill findings below describe the 252 MiB configuration. |
 | System RAM | 3.6 GiB |
 | Kernel | Ubuntu 26.04 / Linux 7.0 (`7.0.0-44-generic` / `7.0.0-48-generic`, `nouveau`) |
 | Graphics / Video Stack | Mesa `26.2.4` (`nouveau` Gallium + VA-API), X11 (`Xorg`) |
